@@ -194,3 +194,36 @@ describe("sender name and Reply-To", () => {
 		expect(stored.reply_to ?? null).toBeNull();
 	});
 });
+
+describe("plain-text bodies are stored as HTML (#20)", () => {
+	it("keeps line breaks and escapes markup in a text-only message", async () => {
+		const { env, stubs } = makeFakeEnv();
+		const raw = rfc822(
+			{ From: "dave@example.net", To: "alice@example.com", Subject: "plain", "Message-ID": "<p1@example.net>" },
+			"line one\nline two\n<name@example.com>",
+		);
+		await receiveEmail(rawEmailEvent(raw, "alice@example.com") as any, env, fakeExecutionCtx().ctx);
+
+		const body = stubs["alice@example.com"].rows[0].email.body as string;
+		expect(body).toContain("line one<br>line two");
+		expect(body).toContain("&lt;name@example.com&gt;");
+	});
+
+	it("keeps an HTML part as-is", async () => {
+		const { env, stubs } = makeFakeEnv();
+		const raw = rfc822(
+			{
+				From: "dave@example.net",
+				To: "alice@example.com",
+				Subject: "html",
+				"Message-ID": "<p2@example.net>",
+				"Content-Type": "text/html; charset=utf-8",
+			},
+			"<p>Hello <b>there</b></p>",
+		);
+		await receiveEmail(rawEmailEvent(raw, "alice@example.com") as any, env, fakeExecutionCtx().ctx);
+
+		const body = stubs["alice@example.com"].rows[0].email.body as string;
+		expect(body.trim()).toBe("<p>Hello <b>there</b></p>");
+	});
+});

@@ -60,7 +60,9 @@ export async function sendEmail(
 
 	if (params.attachments && params.attachments.length > 0) {
 		message.attachments = params.attachments.map((att) => ({
-			content: att.content,
+			// The API takes base64, but the binding writes `content` to the MIME
+			// part as-is: a string would arrive as base64 text (#18). Decode first.
+			content: Uint8Array.from(atob(att.content), (c) => c.charCodeAt(0)),
 			filename: att.filename,
 			type: att.type,
 			disposition: att.disposition,

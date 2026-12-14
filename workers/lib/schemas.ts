@@ -85,7 +85,8 @@ export const SendEmailRequestSchema = z
 		references: z.array(z.string()).optional(),
 		thread_id: z.string().optional(),
 	})
-	.refine((data) => data.html || data.text, {
+	// Presence, not truthiness: an empty body is valid mail (#19).
+	.refine((data) => data.html !== undefined || data.text !== undefined, {
 		message: "Either 'html' or 'text' must be provided",
 	});
 
