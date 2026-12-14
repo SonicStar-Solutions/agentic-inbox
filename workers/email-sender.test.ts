@@ -33,3 +33,39 @@ describe("sendEmail attachments (#18)", () => {
 		expect(message.attachments[0].filename).toBe("dot.png");
 	});
 });
+
+describe("sendEmail body (#19)", () => {
+	const capture = async (params: { html?: string; text?: string }) => {
+		let message: any;
+		const binding = {
+			async send(m: any) {
+				message = m;
+				return { messageId: "<m1@example.com>" };
+			},
+		} as unknown as SendEmail;
+		await sendEmail(binding, { to: "dave@example.net", from: "alice@example.com", subject: "s", ...params });
+		return message;
+	};
+
+	it("gives the binding a non-empty body when both parts are empty", async () => {
+		const message = await capture({ html: "", text: "" });
+		expect(message.html || message.text).toBeTruthy();
+	});
+
+	it("gives the binding a non-empty body when no part is provided", async () => {
+		const message = await capture({});
+		expect(message.html || message.text).toBeTruthy();
+	});
+
+	it("keeps a real text body as text", async () => {
+		const message = await capture({ text: "hello" });
+		expect(message.text).toBe("hello");
+		expect(message.html).toBeUndefined();
+	});
+
+	it("keeps a real html body as html", async () => {
+		const message = await capture({ html: "<p>hello</p>" });
+		expect(message.html).toBe("<p>hello</p>");
+		expect(message.text).toBeUndefined();
+	});
+});

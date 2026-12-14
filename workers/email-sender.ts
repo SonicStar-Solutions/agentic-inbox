@@ -50,6 +50,9 @@ export async function sendEmail(
 
 	if (params.html) message.html = params.html;
 	if (params.text) message.text = params.text;
+	// The binding rejects a message with no body content (#19), so a
+	// subject-only send still needs an (empty) body part.
+	if (!params.html && !params.text) message.html = '<div style="white-space:pre-wrap"></div>';
 	if (params.cc) message.cc = params.cc;
 	if (params.bcc) message.bcc = params.bcc;
 	if (params.replyTo) message.replyTo = params.replyTo;
