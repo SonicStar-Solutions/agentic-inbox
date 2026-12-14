@@ -50,6 +50,9 @@ export async function sendEmail(
 
 	if (params.html) message.html = params.html;
 	if (params.text) message.text = params.text;
+	// The binding rejects a message with no body content (#19), so a
+	// subject-only send still needs an (empty) body part.
+	if (!params.html && !params.text) message.html = '<div style="white-space:pre-wrap"></div>';
 	if (params.cc) message.cc = params.cc;
 	if (params.bcc) message.bcc = params.bcc;
 	if (params.replyTo) message.replyTo = params.replyTo;
@@ -60,7 +63,9 @@ export async function sendEmail(
 
 	if (params.attachments && params.attachments.length > 0) {
 		message.attachments = params.attachments.map((att) => ({
-			content: att.content,
+			// The API takes base64, but the binding writes `content` to the MIME
+			// part as-is: a string would arrive as base64 text (#18). Decode first.
+			content: Uint8Array.from(atob(att.content), (c) => c.charCodeAt(0)),
 			filename: att.filename,
 			type: att.type,
 			disposition: att.disposition,

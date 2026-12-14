@@ -98,6 +98,50 @@ describe("compose: rejected sends are not reported as sent (#84)", () => {
 	});
 });
 
+describe("compose: empty body (#19)", () => {
+	it("accepts an empty text body", async () => {
+		const { env, sent } = makeFakeEnv();
+		const { ctx } = fakeExecutionCtx();
+		const res = await app.request(
+			"/api/v1/mailboxes/alice@example.com/emails",
+			jsonPost({ ...compose, text: "" }),
+			env,
+			ctx,
+		);
+
+		expect(res.status).toBe(202);
+		expect(sent).toHaveLength(1);
+	});
+
+	it("accepts an empty html body", async () => {
+		const { env } = makeFakeEnv();
+		const { ctx } = fakeExecutionCtx();
+		const { text, ...rest } = compose;
+		const res = await app.request(
+			"/api/v1/mailboxes/alice@example.com/emails",
+			jsonPost({ ...rest, html: "" }),
+			env,
+			ctx,
+		);
+
+		expect(res.status).toBe(202);
+	});
+
+	it("still rejects a message with neither html nor text", async () => {
+		const { env } = makeFakeEnv();
+		const { ctx } = fakeExecutionCtx();
+		const { text, ...noBody } = compose;
+		const res = await app.request(
+			"/api/v1/mailboxes/alice@example.com/emails",
+			jsonPost(noBody),
+			env,
+			ctx,
+		);
+
+		expect(res.status).toBe(400);
+	});
+});
+
 describe("compose: sender display name", () => {
 	it("files the sent message with the From name the user sent as", async () => {
 		const { env, stubs } = makeFakeEnv();

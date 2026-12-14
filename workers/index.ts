@@ -17,6 +17,7 @@ import {
 	buildThreadingHeaders,
 	listMailboxes,
 	senderNameOf,
+	textToHtml,
 } from "./lib/email-helpers";
 import { SendEmailRequestSchema } from "./lib/schemas";
 import { parseJsonBody } from "./lib/http";
@@ -653,7 +654,9 @@ async function receiveEmail(event: InboundEmailEvent, env: Env, ctx: ExecutionCo
 		recipient: (allRecipients.length > 0 ? allRecipients : [mailboxId]).join(", "),
 		cc: ccRecipients.join(", ") || null, bcc: bccRecipients.join(", ") || null,
 		date: resolveReceivedDate(parsedEmail.date), // the message's own Date when plausible, else receipt time
-		body: parsedEmail.html || parsedEmail.text || "",
+		// Text-only mail is stored as HTML so line breaks survive rendering (#20);
+		// textToHtml also escapes it, so <...> is not swallowed as a tag.
+		body: parsedEmail.html || (parsedEmail.text ? textToHtml(parsedEmail.text) : ""),
 		in_reply_to: inReplyTo, email_references: emailReferences.length > 0 ? JSON.stringify(emailReferences) : null,
 		thread_id: threadId, message_id: originalMessageId, raw_headers: JSON.stringify(parsedEmail.headers),
 	}, attachmentData);
