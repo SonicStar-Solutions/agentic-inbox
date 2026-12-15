@@ -1281,7 +1281,14 @@ export class MailboxDO extends DurableObject<Env> {
 		const totalCount = Number(
 			([...sql.exec(`SELECT COUNT(*) AS n FROM email_labels el JOIN emails e ON e.id = el.email_id WHERE el.label_id = ? AND e.folder_id != 'trash'`, labelId)][0] as { n: number }).n,
 		);
-		return { emails, totalCount };
+		return {
+			emails: emails.map((email) => ({
+				...email,
+				read: !!email.read,
+				starred: !!email.starred,
+			})),
+			totalCount,
+		};
 	}
 
 	// ── Bulk actions ───────────────────────────────────────────────
