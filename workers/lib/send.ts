@@ -3,7 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import type { Context } from "hono";
-import { sendEmail, type SendEmailParams } from "../email-sender";
+import { sendEmail, type EmailTransport, type SendEmailParams } from "../email-sender";
 
 /**
  * Normalise a Message-ID returned by the email provider: trim whitespace and
@@ -20,14 +20,14 @@ export function normalizeMessageId(raw: unknown): string | null {
 
 export type RawDelivery = { ok: true; messageId: string } | { ok: false; error: string };
 
-/** Deliver through the binding and report the outcome without needing a request context. */
+/** Deliver through the configured email transport and report the outcome without needing a request context. */
 export async function deliverRaw(
-	binding: SendEmail,
+	transport: EmailTransport,
 	params: SendEmailParams,
 	fallbackMessageId: string,
 ): Promise<RawDelivery> {
 	try {
-		const result = await sendEmail(binding, params);
+		const result = await sendEmail(transport, params);
 		return { ok: true, messageId: normalizeMessageId(result?.messageId) ?? fallbackMessageId };
 	} catch (e) {
 		return { ok: false, error: (e as Error)?.message || "unknown error" };
@@ -49,11 +49,11 @@ export type DeliveryResult =
  */
 export async function deliverEmail(
 	c: Context,
-	binding: SendEmail,
+	transport: EmailTransport,
 	params: SendEmailParams,
 	fallbackMessageId: string,
 ): Promise<DeliveryResult> {
-	const result = await deliverRaw(binding, params, fallbackMessageId);
+	const result = await deliverRaw(transport, params, fallbackMessageId);
 	if (result.ok) return result;
 	console.error("Email delivery failed:", result.error);
 	return {

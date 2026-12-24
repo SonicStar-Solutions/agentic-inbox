@@ -64,7 +64,7 @@ export async function handleReplyEmail(c: AppContext) {
 	// Deliver first so a rejected send is reported instead of filed in Sent (#84).
 	const delivery = await deliverEmail(
 		c,
-		c.env.EMAIL,
+		c.env,
 		{
 			to,
 			cc,
@@ -168,7 +168,7 @@ export async function handleForwardEmail(c: AppContext) {
 	// Deliver first so a rejected send is reported instead of filed in Sent (#84).
 	const delivery = await deliverEmail(
 		c,
-		c.env.EMAIL,
+		c.env,
 		{
 			to,
 			cc,

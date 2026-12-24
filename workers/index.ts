@@ -282,7 +282,7 @@ app.post("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 	}
 	// Deliver first: a message the binding rejects must be reported to the
 	// caller and must not be filed in Sent as if it had gone out (#84).
-	const delivery = await deliverEmail(c, c.env.EMAIL, {
+	const delivery = await deliverEmail(c, c.env, {
 		to, cc, bcc, from, subject, html, text,
 		attachments: attachments?.map((att) => ({ content: att.content, filename: att.filename, type: att.type, disposition: att.disposition || "attachment", contentId: att.contentId })),
 		...(in_reply_to ? { headers: buildThreadingHeaders(in_reply_to, references || []) } : {}),

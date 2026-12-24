@@ -30,18 +30,81 @@ export interface SendEmailParams {
 	headers?: Record<string, string>;
 }
 
+export type EmailTransport =
+	| SendEmail
+	| {
+			RESEND_API_KEY?: string;
+			RESEND_DOMAIN?: string;
+			EMAIL?: SendEmail;
+	  };
+
+function formatAddress(addr: string | { email: string; name: string }): string {
+	if (typeof addr === "string") return addr;
+	return addr.name ? `${addr.name} <${addr.email}>` : addr.email;
+}
+
 /**
- * Send an email using the Cloudflare Email Service binding.
+ * Send an email via Resend when `RESEND_API_KEY` is configured on the passed
+ * env object, otherwise fall back to the Cloudflare Email Service binding.
  *
- * @param binding  - The `EMAIL` SendEmail binding from env
- * @param params   - Email parameters (to, from, subject, body, etc.)
+ * @param transport - Either a `SendEmail` binding or the Worker `env` object
+ * @param params    - Email parameters (to, from, subject, body, etc.)
  * @returns The send result with messageId
- * @throws On validation or delivery errors (error has `.code` property)
  */
 export async function sendEmail(
-	binding: SendEmail,
+	transport: EmailTransport,
 	params: SendEmailParams,
 ): Promise<{ messageId: string }> {
+	if ("RESEND_API_KEY" in transport && transport.RESEND_API_KEY) {
+		const payload: Record<string, unknown> = {
+			to: params.to,
+			from: formatAddress(params.from),
+			subject: params.subject,
+		};
+
+		if (params.html) payload.html = params.html;
+		if (params.text) payload.text = params.text;
+		if (!params.html && !params.text) payload.html = '<div style="white-space:pre-wrap"></div>';
+		if (params.cc) payload.cc = params.cc;
+		if (params.bcc) payload.bcc = params.bcc;
+		if (params.replyTo) payload.reply_to = formatAddress(params.replyTo);
+
+		if (params.headers && Object.keys(params.headers).length > 0) {
+			payload.headers = params.headers;
+		}
+
+		if (params.attachments && params.attachments.length > 0) {
+			payload.attachments = params.attachments.map((att) => ({
+				content: att.content,
+				filename: att.filename,
+				content_type: att.type,
+				...(att.contentId ? { content_id: att.contentId } : {}),
+			}));
+		}
+
+		const res = await fetch("https://api.resend.com/emails", {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${transport.RESEND_API_KEY}`,
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify(payload),
+		});
+
+		if (!res.ok) {
+			const errText = await res.text();
+			throw new Error(`Resend API error (${res.status}): ${errText}`);
+		}
+
+		const data = (await res.json()) as { id?: string };
+		return { messageId: data.id ?? "" };
+	}
+
+	const binding = "send" in transport ? transport : transport.EMAIL;
+	if (!binding) {
+		throw new Error("No email transport configured (missing RESEND_API_KEY and EMAIL binding)");
+	}
+
 	const message: Record<string, unknown> = {
 		to: params.to,
 		from: params.from,

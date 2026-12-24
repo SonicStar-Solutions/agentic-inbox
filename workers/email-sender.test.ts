@@ -2,7 +2,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { sendEmail } from "./email-sender";
 
 describe("sendEmail attachments (#18)", () => {
@@ -67,5 +67,87 @@ describe("sendEmail body (#19)", () => {
 		const message = await capture({ html: "<p>hello</p>" });
 		expect(message.html).toBe("<p>hello</p>");
 		expect(message.text).toBeUndefined();
+	});
+});
+
+describe("sendEmail Resend adapter", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("posts formatted payload with base64 attachments and returns Resend message id", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(
+			new Response(JSON.stringify({ id: "resend_msg_123" }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			}),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+
+		const result = await sendEmail(
+			{ RESEND_API_KEY: "re_test_key" },
+			{
+				to: "dave@example.net",
+				from: { email: "alice@example.com", name: "Alice" },
+				replyTo: { email: "reply@example.com", name: "Reply Box" },
+				subject: "Hello Resend",
+				cc: "cc@example.net",
+				bcc: "bcc@example.net",
+				headers: { "X-Test": "1" },
+				attachments: [
+					{
+						content: "aGVsbG8=",
+						filename: "note.txt",
+						type: "text/plain",
+						disposition: "attachment",
+						contentId: "cid-1",
+					},
+				],
+			},
+		);
+
+		expect(result).toEqual({ messageId: "resend_msg_123" });
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		const [url, init] = fetchMock.mock.calls[0];
+		expect(url).toBe("https://api.resend.com/emails");
+		expect(init.method).toBe("POST");
+		expect(init.headers).toEqual({
+			Authorization: "Bearer re_test_key",
+			"Content-Type": "application/json",
+		});
+
+		const body = JSON.parse(init.body);
+		expect(body).toEqual({
+			to: "dave@example.net",
+			from: "Alice <alice@example.com>",
+			reply_to: "Reply Box <reply@example.com>",
+			subject: "Hello Resend",
+			html: '<div style="white-space:pre-wrap"></div>',
+			cc: "cc@example.net",
+			bcc: "bcc@example.net",
+			headers: { "X-Test": "1" },
+			attachments: [
+				{
+					content: "aGVsbG8=",
+					filename: "note.txt",
+					content_type: "text/plain",
+					content_id: "cid-1",
+				},
+			],
+		});
+	});
+
+	it("throws descriptive error when Resend returns non-2xx", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(
+			new Response("invalid api key", { status: 403 }),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+
+		await expect(
+			sendEmail(
+				{ RESEND_API_KEY: "re_bad" },
+				{ to: "dave@example.net", from: "alice@example.com", subject: "Fail", text: "body" },
+			),
+		).rejects.toThrow("Resend API error (403): invalid api key");
 	});
 });
