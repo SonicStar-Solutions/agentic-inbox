@@ -70,26 +70,99 @@ describe("sendEmail body (#19)", () => {
 	});
 });
 
+describe("sendEmail transport selection", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it("uses env.EMAIL when present, even if RESEND_API_KEY is also set", async () => {
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+
+		const sent: any[] = [];
+		const binding = {
+			async send(m: any) {
+				sent.push(m);
+				return { messageId: "<cf-1@example.com>" };
+			},
+		} as unknown as SendEmail;
+
+		const result = await sendEmail(
+			{ EMAIL: binding, RESEND_API_KEY: "re_leftover_key" },
+			{ to: "dave@example.net", from: "alice@example.com", subject: "Hi", text: "body" },
+		);
+
+		expect(result).toEqual({ messageId: "<cf-1@example.com>" });
+		expect(sent).toHaveLength(1);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("uses Resend when EMAIL_PROVIDER is 'resend' even if env.EMAIL is present", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(new Response(JSON.stringify({ id: "uuid-1" }), { status: 200 }))
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ id: "uuid-1", message_id: "<rfc-1@resend.dev>" }), { status: 200 }),
+			);
+		vi.stubGlobal("fetch", fetchMock);
+
+		const binding = {
+			async send() {
+				throw new Error("should not call EMAIL binding");
+			},
+		} as unknown as SendEmail;
+
+		const result = await sendEmail(
+			{ EMAIL: binding, EMAIL_PROVIDER: "resend", RESEND_API_KEY: "re_explicit" },
+			{ to: "dave@example.net", from: "alice@example.com", subject: "Hi", text: "body" },
+		);
+
+		expect(result).toEqual({ messageId: "<rfc-1@resend.dev>" });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("throws when EMAIL_PROVIDER is 'resend' without RESEND_API_KEY", async () => {
+		const binding = { async send() {} } as unknown as SendEmail;
+		await expect(
+			sendEmail(
+				{ EMAIL: binding, EMAIL_PROVIDER: "resend" },
+				{ to: "dave@example.net", from: "alice@example.com", subject: "Hi", text: "body" },
+			),
+		).rejects.toThrow("RESEND_API_KEY is missing");
+	});
+});
+
 describe("sendEmail Resend adapter", () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
 	});
 
-	it("posts formatted payload with base64 attachments and returns Resend message id", async () => {
-		const fetchMock = vi.fn().mockResolvedValue(
-			new Response(JSON.stringify({ id: "resend_msg_123" }), {
-				status: 200,
-				headers: { "Content-Type": "application/json" },
-			}),
-		);
+	it("quotes display names, passes base64 attachments, and fetches RFC message_id", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ id: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c" }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				}),
+			)
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						id: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c",
+						message_id: "<111-222-333@email.example.com>",
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				),
+			);
 		vi.stubGlobal("fetch", fetchMock);
 
 		const result = await sendEmail(
 			{ RESEND_API_KEY: "re_test_key" },
 			{
 				to: "dave@example.net",
-				from: { email: "alice@example.com", name: "Alice" },
-				replyTo: { email: "reply@example.com", name: "Reply Box" },
+				from: { email: "alice@example.com", name: 'Doe, "Alice" <ops>\\team' },
+				replyTo: { email: "reply@example.com", name: "Reply,\r\nBox" },
 				subject: "Hello Resend",
 				cc: "cc@example.net",
 				bcc: "bcc@example.net",
@@ -106,21 +179,22 @@ describe("sendEmail Resend adapter", () => {
 			},
 		);
 
-		expect(result).toEqual({ messageId: "resend_msg_123" });
-		expect(fetchMock).toHaveBeenCalledTimes(1);
-		const [url, init] = fetchMock.mock.calls[0];
-		expect(url).toBe("https://api.resend.com/emails");
-		expect(init.method).toBe("POST");
-		expect(init.headers).toEqual({
+		expect(result).toEqual({ messageId: "<111-222-333@email.example.com>" });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+
+		const [postUrl, postInit] = fetchMock.mock.calls[0];
+		expect(postUrl).toBe("https://api.resend.com/emails");
+		expect(postInit.method).toBe("POST");
+		expect(postInit.headers).toEqual({
 			Authorization: "Bearer re_test_key",
 			"Content-Type": "application/json",
 		});
 
-		const body = JSON.parse(init.body);
+		const body = JSON.parse(postInit.body);
 		expect(body).toEqual({
 			to: "dave@example.net",
-			from: "Alice <alice@example.com>",
-			reply_to: "Reply Box <reply@example.com>",
+			from: '"Doe, \\"Alice\\" <ops>\\\\team" <alice@example.com>',
+			reply_to: '"Reply, Box" <reply@example.com>',
 			subject: "Hello Resend",
 			html: '<div style="white-space:pre-wrap"></div>',
 			cc: "cc@example.net",
@@ -135,9 +209,48 @@ describe("sendEmail Resend adapter", () => {
 				},
 			],
 		});
+
+		const [getUrl, getInit] = fetchMock.mock.calls[1];
+		expect(getUrl).toBe("https://api.resend.com/emails/4ef9a417-02e9-4d39-ad75-9611e0fcc33c");
+		expect(getInit.method).toBe("GET");
+		expect(getInit.headers).toEqual({ Authorization: "Bearer re_test_key" });
 	});
 
-	it("throws descriptive error when Resend returns non-2xx", async () => {
+	it("returns empty messageId instead of UUID or error when message_id lookup fails", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ id: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c" }), { status: 200 }),
+			)
+			.mockResolvedValueOnce(new Response("restricted key", { status: 403 }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const result = await sendEmail(
+			{ RESEND_API_KEY: "re_send_only" },
+			{ to: "dave@example.net", from: "alice@example.com", subject: "Hi", text: "body" },
+		);
+
+		expect(result).toEqual({ messageId: "" });
+	});
+
+	it("does not fail the send if message_id lookup throws a network error", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ id: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c" }), { status: 200 }),
+			)
+			.mockRejectedValueOnce(new Error("network reset"));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const result = await sendEmail(
+			{ RESEND_API_KEY: "re_test_key" },
+			{ to: "dave@example.net", from: "alice@example.com", subject: "Hi", text: "body" },
+		);
+
+		expect(result).toEqual({ messageId: "" });
+	});
+
+	it("throws descriptive error when Resend POST returns non-2xx", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(
 			new Response("invalid api key", { status: 403 }),
 		);
