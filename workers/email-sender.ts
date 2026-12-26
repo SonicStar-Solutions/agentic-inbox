@@ -49,6 +49,8 @@ function formatAddress(addr: string | { email: string; name: string }): string {
 	return `"${escaped}" <${addr.email}>`;
 }
 
+const RESEND_LOOKUP_TIMEOUT_MS = 3000;
+
 async function lookupResendMessageId(apiKey: string, emailId: string): Promise<string> {
 	try {
 		const res = await fetch(`https://api.resend.com/emails/${encodeURIComponent(emailId)}`, {
@@ -56,11 +58,26 @@ async function lookupResendMessageId(apiKey: string, emailId: string): Promise<s
 			headers: {
 				Authorization: `Bearer ${apiKey}`,
 			},
+			signal: AbortSignal.timeout(RESEND_LOOKUP_TIMEOUT_MS),
 		});
-		if (!res.ok) return "";
+		if (!res.ok) {
+			console.warn(
+				`Resend message_id lookup failed (HTTP ${res.status}); falling back to generated Message-ID`,
+			);
+			return "";
+		}
 		const data = (await res.json()) as { message_id?: string | null };
-		return typeof data.message_id === "string" ? data.message_id.trim() : "";
-	} catch {
+		const messageId = typeof data.message_id === "string" ? data.message_id.trim() : "";
+		if (!messageId) {
+			console.warn(
+				"Resend message_id lookup returned no message_id; falling back to generated Message-ID",
+			);
+		}
+		return messageId;
+	} catch (e) {
+		console.warn(
+			`Resend message_id lookup error (${(e as Error)?.message || String(e)}); falling back to generated Message-ID`,
+		);
 		return "";
 	}
 }
