@@ -6,6 +6,10 @@
 export interface Env extends Cloudflare.Env {
 	POLICY_AUD: string;
 	TEAM_DOMAIN: string;
+	/** Optional outbound email provider override (`"cloudflare"` or `"resend"`). */
+	EMAIL_PROVIDER?: string;
+	/** Resend API key used when `EMAIL_PROVIDER="resend"` or the `EMAIL` binding is absent. */
+	RESEND_API_KEY?: string;
 	/** Optional comma-separated IMAP ports the importer may connect to (default 993,143). */
 	IMPORT_ALLOWED_PORTS?: string;
 }
