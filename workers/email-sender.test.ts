@@ -100,10 +100,7 @@ describe("sendEmail transport selection", () => {
 	it("uses Resend when EMAIL_PROVIDER is 'resend' even if env.EMAIL is present", async () => {
 		const fetchMock = vi
 			.fn()
-			.mockResolvedValueOnce(new Response(JSON.stringify({ id: "uuid-1" }), { status: 200 }))
-			.mockResolvedValueOnce(
-				new Response(JSON.stringify({ id: "uuid-1", message_id: "<rfc-1@resend.dev>" }), { status: 200 }),
-			);
+			.mockResolvedValueOnce(new Response(JSON.stringify({ id: "uuid-1" }), { status: 200 }));
 		vi.stubGlobal("fetch", fetchMock);
 
 		const binding = {
@@ -117,8 +114,8 @@ describe("sendEmail transport selection", () => {
 			{ to: "dave@example.net", from: "alice@example.com", subject: "Hi", text: "body" },
 		);
 
-		expect(result).toEqual({ messageId: "<rfc-1@resend.dev>" });
-		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(result).toEqual({ messageId: "" });
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 	});
 
 	it("throws when EMAIL_PROVIDER is 'resend' without RESEND_API_KEY", async () => {
@@ -137,24 +134,13 @@ describe("sendEmail Resend adapter", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("quotes display names, passes base64 attachments, and fetches RFC message_id", async () => {
-		const fetchMock = vi
-			.fn()
-			.mockResolvedValueOnce(
-				new Response(JSON.stringify({ id: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c" }), {
-					status: 200,
-					headers: { "Content-Type": "application/json" },
-				}),
-			)
-			.mockResolvedValueOnce(
-				new Response(
-					JSON.stringify({
-						id: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c",
-						message_id: "<111-222-333@email.example.com>",
-					}),
-					{ status: 200, headers: { "Content-Type": "application/json" } },
-				),
-			);
+	it("quotes display names, passes base64 attachments, sets User-Agent & timeout, and returns empty messageId", async () => {
+		const fetchMock = vi.fn().mockResolvedValueOnce(
+			new Response(JSON.stringify({ id: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c" }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			}),
+		);
 		vi.stubGlobal("fetch", fetchMock);
 
 		const result = await sendEmail(
@@ -179,8 +165,8 @@ describe("sendEmail Resend adapter", () => {
 			},
 		);
 
-		expect(result).toEqual({ messageId: "<111-222-333@email.example.com>" });
-		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(result).toEqual({ messageId: "" });
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 
 		const [postUrl, postInit] = fetchMock.mock.calls[0];
 		expect(postUrl).toBe("https://api.resend.com/emails");
@@ -188,7 +174,9 @@ describe("sendEmail Resend adapter", () => {
 		expect(postInit.headers).toEqual({
 			Authorization: "Bearer re_test_key",
 			"Content-Type": "application/json",
+			"User-Agent": "agentic-inbox/1.0",
 		});
+		expect(postInit.signal).toBeInstanceOf(AbortSignal);
 
 		const body = JSON.parse(postInit.body);
 		expect(body).toEqual({
@@ -209,52 +197,6 @@ describe("sendEmail Resend adapter", () => {
 				},
 			],
 		});
-
-		const [getUrl, getInit] = fetchMock.mock.calls[1];
-		expect(getUrl).toBe("https://api.resend.com/emails/4ef9a417-02e9-4d39-ad75-9611e0fcc33c");
-		expect(getInit.method).toBe("GET");
-		expect(getInit.headers).toEqual({ Authorization: "Bearer re_test_key" });
-		expect(getInit.signal).toBeInstanceOf(AbortSignal);
-	});
-
-	it("warns with status and returns empty messageId when message_id lookup fails (e.g. send-only key)", async () => {
-		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-		const fetchMock = vi
-			.fn()
-			.mockResolvedValueOnce(
-				new Response(JSON.stringify({ id: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c" }), { status: 200 }),
-			)
-			.mockResolvedValueOnce(new Response("restricted_api_key", { status: 401 }));
-		vi.stubGlobal("fetch", fetchMock);
-
-		const result = await sendEmail(
-			{ RESEND_API_KEY: "re_send_only" },
-			{ to: "dave@example.net", from: "alice@example.com", subject: "Hi", text: "body" },
-		);
-
-		expect(result).toEqual({ messageId: "" });
-		expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("HTTP 401"));
-		warnSpy.mockRestore();
-	});
-
-	it("warns and does not fail the send if message_id lookup throws or times out", async () => {
-		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-		const fetchMock = vi
-			.fn()
-			.mockResolvedValueOnce(
-				new Response(JSON.stringify({ id: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c" }), { status: 200 }),
-			)
-			.mockRejectedValueOnce(new Error("network reset"));
-		vi.stubGlobal("fetch", fetchMock);
-
-		const result = await sendEmail(
-			{ RESEND_API_KEY: "re_test_key" },
-			{ to: "dave@example.net", from: "alice@example.com", subject: "Hi", text: "body" },
-		);
-
-		expect(result).toEqual({ messageId: "" });
-		expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("network reset"));
-		warnSpy.mockRestore();
 	});
 
 	it("throws descriptive error when Resend POST returns non-2xx", async () => {

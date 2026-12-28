@@ -49,38 +49,8 @@ function formatAddress(addr: string | { email: string; name: string }): string {
 	return `"${escaped}" <${addr.email}>`;
 }
 
-const RESEND_LOOKUP_TIMEOUT_MS = 3000;
-
-async function lookupResendMessageId(apiKey: string, emailId: string): Promise<string> {
-	try {
-		const res = await fetch(`https://api.resend.com/emails/${encodeURIComponent(emailId)}`, {
-			method: "GET",
-			headers: {
-				Authorization: `Bearer ${apiKey}`,
-			},
-			signal: AbortSignal.timeout(RESEND_LOOKUP_TIMEOUT_MS),
-		});
-		if (!res.ok) {
-			console.warn(
-				`Resend message_id lookup failed (HTTP ${res.status}); falling back to generated Message-ID`,
-			);
-			return "";
-		}
-		const data = (await res.json()) as { message_id?: string | null };
-		const messageId = typeof data.message_id === "string" ? data.message_id.trim() : "";
-		if (!messageId) {
-			console.warn(
-				"Resend message_id lookup returned no message_id; falling back to generated Message-ID",
-			);
-		}
-		return messageId;
-	} catch (e) {
-		console.warn(
-			`Resend message_id lookup error (${(e as Error)?.message || String(e)}); falling back to generated Message-ID`,
-		);
-		return "";
-	}
-}
+const RESEND_SEND_TIMEOUT_MS = 10_000;
+const RESEND_USER_AGENT = "agentic-inbox/1.0";
 
 async function sendViaResend(
 	apiKey: string,
@@ -117,8 +87,10 @@ async function sendViaResend(
 		headers: {
 			Authorization: `Bearer ${apiKey}`,
 			"Content-Type": "application/json",
+			"User-Agent": RESEND_USER_AGENT,
 		},
 		body: JSON.stringify(payload),
+		signal: AbortSignal.timeout(RESEND_SEND_TIMEOUT_MS),
 	});
 
 	if (!res.ok) {
@@ -126,13 +98,10 @@ async function sendViaResend(
 		throw new Error(`Resend API error (${res.status}): ${errText}`);
 	}
 
-	const data = (await res.json()) as { id?: string };
-	// Resend's POST response returns an internal UUID (`id`), not the RFC 5322
-	// Message-ID header. Look up `message_id` best-effort so threading matches
-	// replies; if lookup fails, return "" so callers fall back to their generated
-	// Message-ID without reporting a delivered send as failed.
-	const messageId = data.id ? await lookupResendMessageId(apiKey, data.id) : "";
-	return { messageId };
+	// Resend's POST response only returns an internal UUID (`id`), and dispatches
+	// asynchronously so the upstream RFC Message-ID is not assigned synchronously.
+	// Return "" so callers store their generated domain Message-ID instead of a UUID.
+	return { messageId: "" };
 }
 
 /**

@@ -15,7 +15,6 @@ const compose = {
 
 beforeEach(() => {
 	vi.spyOn(console, "error").mockImplementation(() => {});
-	vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -172,21 +171,10 @@ describe("compose: Resend stored Message-ID", () => {
 		vi.unstubAllGlobals();
 	});
 
-	it("stores the normalized RFC message_id fetched from Resend, not the Resend UUID", async () => {
-		const fetchMock = vi
-			.fn()
-			.mockResolvedValueOnce(
-				new Response(JSON.stringify({ id: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c" }), { status: 200 }),
-			)
-			.mockResolvedValueOnce(
-				new Response(
-					JSON.stringify({
-						id: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c",
-						message_id: "<real-msg-42@email.example.com>",
-					}),
-					{ status: 200 },
-				),
-			);
+	it("stores the generated domain Message-ID rather than Resend's internal UUID", async () => {
+		const fetchMock = vi.fn().mockResolvedValueOnce(
+			new Response(JSON.stringify({ id: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c" }), { status: 200 }),
+		);
 		vi.stubGlobal("fetch", fetchMock);
 
 		const { env, stubs } = makeFakeEnv();
@@ -195,24 +183,7 @@ describe("compose: Resend stored Message-ID", () => {
 		const res = await app.request("/api/v1/mailboxes/alice@example.com/emails", jsonPost(compose), resendEnv, ctx);
 
 		expect(res.status).toBe(202);
-		expect(stubs["alice@example.com"].rows[0].email.message_id).toBe("real-msg-42@email.example.com");
-	});
-
-	it("falls back to the generated domain Message-ID if Resend message_id lookup fails", async () => {
-		const fetchMock = vi
-			.fn()
-			.mockResolvedValueOnce(
-				new Response(JSON.stringify({ id: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c" }), { status: 200 }),
-			)
-			.mockResolvedValueOnce(new Response("forbidden", { status: 403 }));
-		vi.stubGlobal("fetch", fetchMock);
-
-		const { env, stubs } = makeFakeEnv();
-		const resendEnv = { ...env, EMAIL_PROVIDER: "resend", RESEND_API_KEY: "re_send_only" };
-		const { ctx } = fakeExecutionCtx();
-		const res = await app.request("/api/v1/mailboxes/alice@example.com/emails", jsonPost(compose), resendEnv, ctx);
-
-		expect(res.status).toBe(202);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
 		const storedId = stubs["alice@example.com"].rows[0].email.message_id as string;
 		expect(storedId).not.toBe("4ef9a417-02e9-4d39-ad75-9611e0fcc33c");
 		expect(storedId).toMatch(/@example\.com$/);
