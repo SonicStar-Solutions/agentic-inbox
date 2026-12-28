@@ -69,6 +69,10 @@ export interface Email {
 	attachments?: Attachment[];
 	snippet?: string | null;
 	labels?: Label[];
+	/** Targets parsed from the List-Unsubscribe header (http(s) and mailto), or null. */
+	list_unsubscribe?: string[] | null;
+	/** True when List-Unsubscribe-Post advertises RFC 8058 one-click. */
+	list_unsubscribe_post?: boolean;
 	// Thread aggregate fields (only present in threaded list view)
 	thread_count?: number;
 	thread_unread_count?: number;

@@ -16,6 +16,7 @@ import {
 	FolderSimpleIcon,
 	PaperPlaneTiltIcon,
 	PencilSimpleIcon,
+	ProhibitIcon,
 	StarIcon,
 	TrashIcon,
 	XIcon,
@@ -42,6 +43,8 @@ interface EmailPanelToolbarProps {
 	onDelete: () => void;
 	/** Present for received mail (not drafts). */
 	onSnooze?: (until: Date) => void;
+	/** Present only when the message carries a List-Unsubscribe header. */
+	onUnsubscribe?: () => void;
 }
 
 export default function EmailPanelToolbar({
@@ -62,6 +65,7 @@ export default function EmailPanelToolbar({
 	onViewSource,
 	onDelete,
 	onSnooze,
+	onUnsubscribe,
 }: EmailPanelToolbarProps) {
 	return (
 		<div className="flex items-center gap-1 px-3 py-2 border-b border-kumo-line shrink-0 md:px-4">
@@ -164,6 +168,19 @@ export default function EmailPanelToolbar({
 			{onSnooze && <SnoozeMenu onSnooze={onSnooze} />}
 
 			<div className="ml-auto flex items-center gap-0.5">
+				{onUnsubscribe && (
+					<Tooltip content="Unsubscribe" side="bottom" asChild>
+						<Button
+							variant="ghost"
+							size="sm"
+							icon={<ProhibitIcon size={16} />}
+							onClick={onUnsubscribe}
+							aria-label="Unsubscribe"
+						>
+							Unsubscribe
+						</Button>
+					</Tooltip>
+				)}
 				<Tooltip content="View source" side="bottom" asChild>
 					<Button
 						variant="ghost"

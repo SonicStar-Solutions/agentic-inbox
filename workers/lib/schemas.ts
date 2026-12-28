@@ -36,6 +36,10 @@ export interface EmailFull extends EmailMetadata {
 	message_id?: string | null;
 	raw_headers?: string | null;
 	attachments?: AttachmentInfo[];
+	/** Targets parsed from the List-Unsubscribe header (http(s) and mailto), or null. */
+	list_unsubscribe?: string[] | null;
+	/** True when List-Unsubscribe-Post advertises RFC 8058 one-click. */
+	list_unsubscribe_post?: boolean;
 }
 
 export interface AttachmentInfo {

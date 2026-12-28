@@ -41,6 +41,7 @@ import { resolveReceivedDate } from "./lib/received-date";
 import { logRateLimitHit } from "./lib/rate-limit";
 import { validateSnoozeUntil } from "./lib/snooze";
 import { withIdempotency } from "./lib/idempotency";
+import { isAllowedUnsubscribeUrl, parseUnsubscribeFromRaw } from "./lib/unsubscribe";
 import { readDomainSettings, resolveRetentionDays, validateRetentionDays } from "./lib/retention";
 import { findOverlongSearchTerm, MAX_SEARCH_TERM_LENGTH } from "./lib/search";
 import { handleReplyEmail, handleForwardEmail } from "./routes/reply-forward";
@@ -400,12 +401,19 @@ app.put("/api/v1/mailboxes/:mailboxId/drafts/:id", async (c: AppContext) => {
 	return saveDraft(c, parsed.data, c.req.param("id")!, 200);
 });
 
+/** List-Unsubscribe fields exposed on email detail / thread messages. */
+function unsubscribeFields(rawHeaders: string | null | undefined) {
+	const info = parseUnsubscribeFromRaw(rawHeaders);
+	return {
+		list_unsubscribe: info?.urls ?? null,
+		list_unsubscribe_post: info?.oneClick ?? false,
+	};
+}
+
 app.get("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {
-	const email = await c.var.mailboxStub.getEmail(c.req.param("id")!);
+	const email = (await c.var.mailboxStub.getEmail(c.req.param("id")!)) as any;
 	if (!email) return c.json({ error: "Email not found" }, 404);
-	return new Response(JSON.stringify(email), {
-		headers: { "Content-Type": "application/json" },
-	});
+	return c.json({ ...email, ...unsubscribeFields(email.raw_headers) });
 });
 
 app.put("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {
@@ -502,7 +510,8 @@ app.post("/api/v1/mailboxes/:mailboxId/emails/:id/move", async (c: AppContext) =
 // -- Threads --------------------------------------------------------
 
 app.get("/api/v1/mailboxes/:mailboxId/threads/:threadId", async (c: AppContext) => {
-	return c.json(await (c.var.mailboxStub as any).getThreadEmails(c.req.param("threadId")!));
+	const emails = (await (c.var.mailboxStub as any).getThreadEmails(c.req.param("threadId")!)) as any[];
+	return c.json(emails.map((email) => ({ ...email, ...unsubscribeFields(email.raw_headers) })));
 });
 
 app.post("/api/v1/mailboxes/:mailboxId/threads/:threadId/read", async (c: AppContext) => {
@@ -576,6 +585,39 @@ app.post("/api/v1/mailboxes/:mailboxId/ai/compose-rewrite", async (c: AppContext
 		console.error("AI compose rewrite failed:", (e as Error).message);
 		return c.json({ error: "AI rewrite failed. Please try again." }, 502);
 	}
+});
+
+// -- Unsubscribe (List-Unsubscribe / RFC 8058) ------------------------
+
+app.post("/api/v1/mailboxes/:mailboxId/emails/:emailId/unsubscribe", async (c: AppContext) => {
+	const email = (await c.var.mailboxStub.getEmail(c.req.param("emailId")!)) as { raw_headers?: string | null } | null;
+	if (!email) return c.json({ error: "Email not found" }, 404);
+	const info = parseUnsubscribeFromRaw(email.raw_headers);
+	if (!info) return c.json({ error: "This message has no unsubscribe option" }, 400);
+	const httpUrl = info.urls.find((u) => /^https?:\/\//i.test(u));
+	const mailto = info.urls.find((u) => /^mailto:/i.test(u));
+
+	if (info.oneClick && httpUrl) {
+		if (!isAllowedUnsubscribeUrl(httpUrl)) {
+			return c.json({ error: "The unsubscribe link points to a disallowed address" }, 400);
+		}
+		try {
+			const res = await fetch(httpUrl, {
+				method: "POST",
+				headers: { "Content-Type": "application/x-www-form-urlencoded" },
+				body: "List-Unsubscribe=One-Click",
+				signal: AbortSignal.timeout(10_000),
+			});
+			if (!res.ok) return c.json({ error: `Unsubscribe request failed (HTTP ${res.status})` }, 502);
+			return c.json({ status: "unsubscribed", method: "one-click" });
+		} catch (e) {
+			console.error("One-click unsubscribe failed:", (e as Error).message);
+			return c.json({ error: "Unsubscribe request failed" }, 502);
+		}
+	}
+	if (httpUrl) return c.json({ status: "manual", method: "link", url: httpUrl });
+	if (mailto) return c.json({ status: "manual", method: "email", url: mailto });
+	return c.json({ error: "This message has no unsubscribe option" }, 400);
 });
 
 // -- Import from another provider (IMAP) -----------------------------
