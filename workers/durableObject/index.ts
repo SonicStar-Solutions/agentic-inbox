@@ -793,8 +793,10 @@ export class MailboxDO extends DurableObject<Env> {
 		return true;
 	}
 
-	async moveEmail(id: string, folderId: string) {
-		this.#notify("emails");
+	async moveEmail(id: string, folderId: string, options: { silent?: boolean } = {}) {
+		if (!options.silent) this.#notify("emails");
+		// The hidden snooze folder is managed by snoozeEmail(), never a move target.
+		if (folderId === SNOOZE_FOLDER) return false;
 		const folder = this.db
 			.select({ id: schema.folders.id })
 			.from(schema.folders)
@@ -803,11 +805,22 @@ export class MailboxDO extends DurableObject<Env> {
 
 		if (!folder) return false;
 
+		const sql = this.ctx.storage.sql;
+		const before = [...sql.exec(`SELECT folder_id FROM emails WHERE id = ?`, id)][0] as { folder_id: string } | undefined;
+
 		this.db
 			.update(schema.emails)
 			.set({ folder_id: folderId })
 			.where(eq(schema.emails.id, id))
 			.run();
+
+		// Moving a snoozed email is an unsnooze: drop its snooze row (so expiry cannot later
+		// overwrite the move) and bring it back unread in the destination folder.
+		if (before?.folder_id === SNOOZE_FOLDER) {
+			sql.exec(`DELETE FROM snoozed_emails WHERE email_id = ?`, id);
+			sql.exec(`UPDATE emails SET read = 0 WHERE id = ?`, id);
+			if (!options.silent) await this.#armAlarm();
+		}
 
 		return true;
 	}
@@ -1430,10 +1443,13 @@ export class MailboxDO extends DurableObject<Env> {
 
 	// ── Bulk actions ───────────────────────────────────────────────
 
-	async bulkUpdate(req: BulkRequest): Promise<
+	async bulkUpdate(
+		req: BulkRequest,
+		options: { silent?: boolean } = {},
+	): Promise<
 		{ count: number; attachments: { email_id: string; id: string; filename: string }[] } | { error: string }
 	> {
-		this.#notify("emails");
+		if (!options.silent) this.#notify("emails");
 		const { where, params } = buildBulkWhere(req);
 		const sql = this.ctx.storage.sql;
 		// rowsWritten also counts index writes, so count the matched rows instead.
@@ -1455,9 +1471,14 @@ export class MailboxDO extends DurableObject<Env> {
 			}
 			case "move": {
 				const folder = [...sql.exec(`SELECT id FROM folders WHERE id = ? LIMIT 1`, req.folderId!)][0] as { id: string } | undefined;
-				if (!folder) return { error: "Folder not found" };
-				const count = matched();
-				sql.exec(`UPDATE emails SET folder_id = ? WHERE ${where}`, folder.id, ...params);
+				if (!folder || req.folderId === SNOOZE_FOLDER) return { error: "Folder not found" };
+				// Snoozed emails are hidden and managed by the snooze lifecycle; a bulk move must not
+				// pull them out behind the snooze row's back, so exclude them and count only moved rows.
+				const movableWhere = `${where} AND folder_id != '${SNOOZE_FOLDER}'`;
+				const count = Number(
+					([...sql.exec(`SELECT COUNT(*) AS n FROM emails WHERE ${movableWhere}`, ...params)][0] as { n: number }).n,
+				);
+				sql.exec(`UPDATE emails SET folder_id = ? WHERE ${movableWhere}`, folder.id, ...params);
 				return { count, attachments: [] };
 			}
 			case "label":

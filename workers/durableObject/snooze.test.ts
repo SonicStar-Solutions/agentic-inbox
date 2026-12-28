@@ -165,4 +165,88 @@ describe("MailboxDO snooze interactions", () => {
 		expect(emails.get("e1")).toMatchObject({ folder_id: "archive", read: 0 });
 		expect(snoozed.has("e1")).toBe(false);
 	});
+
+	it("moving a snoozed email clears its snooze row so expiry cannot overwrite the move", async () => {
+		const emails = new Map([["e1", { id: "e1", folder_id: "snoozed", read: 1 }]]);
+		const snoozed = new Map([["e1", { original_folder_id: "projects", snooze_until: "2099-01-01T00:00:00.000Z" }]]);
+		const sql = {
+			exec: vi.fn((query: string, ...params: any[]) => {
+				const q = query.replace(/\s+/g, " ").trim();
+				if (/^SELECT folder_id FROM emails WHERE id = \?$/i.test(q)) {
+					const email = emails.get(params[0]);
+					return email ? [{ folder_id: email.folder_id }] : [];
+				}
+				if (/^DELETE FROM snoozed_emails WHERE email_id = \?$/i.test(q)) {
+					snoozed.delete(params[0]);
+					return [];
+				}
+				if (/^UPDATE emails SET read = 0 WHERE id = \?$/i.test(q)) {
+					const email = emails.get(params[0]);
+					if (email) email.read = 0;
+					return [];
+				}
+				if (/^SELECT email_id, original_folder_id FROM snoozed_emails WHERE email_id = \?$/i.test(q)) {
+					const row = snoozed.get(params[0]);
+					return row ? [{ email_id: params[0], original_folder_id: row.original_folder_id }] : [];
+				}
+				throw new Error(`Unhandled SQL in move test: ${q}`);
+			}),
+		};
+		const db = {
+			select: () => ({ from: () => ({ where: () => ({ get: () => ({ id: "archive" }) }) }) }),
+			update: () => ({
+				set: (values: { folder_id: string }) => ({
+					where: () => ({
+						run: () => {
+							emails.get("e1")!.folder_id = values.folder_id;
+						},
+					}),
+				}),
+			}),
+			delete: () => ({ where: () => ({ run: () => {} }) }),
+		};
+		const mailbox = Object.create(MailboxDO.prototype) as MailboxDO;
+		(mailbox as any).db = db;
+		(mailbox as any).ctx = { storage: { sql } };
+
+		expect(await mailbox.moveEmail("e1", "archive", { silent: true })).toBe(true);
+
+		expect(emails.get("e1")).toMatchObject({ folder_id: "archive", read: 0 });
+		expect(snoozed.has("e1")).toBe(false);
+		// No stale snooze row remains, so a later unsnooze cannot restore the old folder.
+		expect(await mailbox.unsnoozeEmail("e1", { silent: true })).toBe(false);
+		expect(emails.get("e1")?.folder_id).toBe("archive");
+		// The hidden snooze folder is never a move target.
+		expect(await mailbox.moveEmail("e1", "snoozed", { silent: true })).toBe(false);
+	});
+
+	it("bulk move excludes snoozed emails and counts only the rows actually moved", async () => {
+		const queries: { query: string; params: unknown[] }[] = [];
+		const sql = {
+			exec: vi.fn((query: string, ...params: unknown[]) => {
+				queries.push({ query, params });
+				if (/SELECT id FROM folders WHERE id = \? LIMIT 1/i.test(query)) return [{ id: "archive" }];
+				if (/SELECT COUNT\(\*\) AS n FROM emails WHERE/i.test(query)) return [{ n: 1 }];
+				return [];
+			}),
+		};
+		const mailbox = Object.create(MailboxDO.prototype) as MailboxDO;
+		(mailbox as any).ctx = { storage: { sql } };
+
+		const result = await mailbox.bulkUpdate(
+			{ action: "move", ids: ["e1", "e2"], thread_ids: [], folderId: "archive" } as any,
+			{ silent: true },
+		);
+
+		expect(result).toEqual({ count: 1, attachments: [] });
+		const update = queries.find((q) => /UPDATE emails SET folder_id = \? WHERE/i.test(q.query));
+		expect(update?.query).toContain("folder_id != 'snoozed'");
+		expect(update?.params).toEqual(["archive", "e1", "e2"]);
+
+		const refused = await mailbox.bulkUpdate(
+			{ action: "move", ids: ["e1"], thread_ids: [], folderId: "snoozed" } as any,
+			{ silent: true },
+		);
+		expect(refused).toEqual({ error: "Folder not found" });
+	});
 });
