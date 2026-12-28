@@ -49,6 +49,7 @@ export function validateRuleSettings(settings: Record<string, unknown>): string 
 			if (!isRecord(rule)) return "Each rule must be an object";
 			if (typeof rule.id !== "string" || !rule.id.trim()) return "Each rule needs a non-empty id";
 			if (rule.enabled !== undefined && typeof rule.enabled !== "boolean") return "Rule enabled must be a boolean";
+			if (rule.stop !== undefined && typeof rule.stop !== "boolean") return "Rule stop must be a boolean";
 			if (rule.match !== "all" && rule.match !== "any") return 'Rule match must be "all" or "any"';
 			if (!Array.isArray(rule.conditions) || rule.conditions.length === 0) return "Each rule needs at least one condition";
 			if (rule.conditions.length > MAX_CONDITIONS) return `A rule can have at most ${MAX_CONDITIONS} conditions`;
@@ -122,7 +123,10 @@ export function isBlockedSender(blocked: string[], from: string): boolean {
 	if (!sender) return false;
 	return blocked.some((entry) => {
 		if (entry === sender) return true;
-		if (entry.startsWith("*@")) return sender.endsWith(entry.slice(1));
+		if (entry.startsWith("*@")) {
+			const domain = sender.slice(sender.lastIndexOf("@") + 1);
+			return sender.includes("@") && domain === entry.slice(2);
+		}
 		return false;
 	});
 }

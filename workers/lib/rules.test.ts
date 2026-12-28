@@ -54,7 +54,9 @@ describe("planInboundActions", () => {
 		};
 		expect(isBlockedSender(["spammer@example.net"], "SPAMMER@example.net")).toBe(true);
 		expect(isBlockedSender(["*@annoying.example"], "x@annoying.example")).toBe(true);
+		expect(isBlockedSender(["*@annoying.example"], "x@foo.annoying.example")).toBe(false);
 		expect(isBlockedSender(["*@annoying.example"], "x@example.com")).toBe(false);
+		expect(isBlockedSender(["*@annoying.example"], "annoying.example")).toBe(false);
 		expect(planInboundActions(settings, { ...input, from: "spammer@example.net" })).toEqual([{ type: "move", folder: "spam" }]);
 		expect(planInboundActions(settings, { ...input, from: "a@annoying.example" })).toEqual([{ type: "move", folder: "spam" }]);
 	});
@@ -89,6 +91,7 @@ describe("validateRuleSettings", () => {
 		expect(validateRuleSettings({ rules: [{ ...rule(), id: "" }] })).toMatch(/id/);
 		expect(validateRuleSettings({ rules: [{ ...rule(), conditions: [] }] })).toMatch(/condition/);
 		expect(validateRuleSettings({ rules: [{ ...rule(), conditions: [{ field: "body", contains: "x" }] }] })).toMatch(/field/);
+		expect(validateRuleSettings({ rules: [{ ...rule(), stop: "false" }] })).toMatch(/stop/);
 		expect(validateRuleSettings({ rules: [{ ...rule(), actions: [{ type: "nope" }] }] })).toMatch(/Unknown/);
 		expect(validateRuleSettings({ rules: [{ ...rule(), actions: [{ type: "move" }] }] })).toMatch(/folder/);
 		expect(validateRuleSettings({ rules: [{ ...rule(), actions: [{ type: "forward", to: "not-an-email" }] }] })).toMatch(/recipient/);

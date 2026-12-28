@@ -121,6 +121,43 @@ describe("inbound mail rules", () => {
 		expect(sent[0]).toMatchObject({ to: "cfo@example.net", from: { email: "alice@example.com", name: "Alice" }, subject: "Fwd: Quarterly report" });
 	});
 
+	it("forwards the original attachments with the forwarded copy", async () => {
+		const { env, sent } = setup({
+			rules: [{ id: "r1", enabled: true, match: "all", conditions: [{ field: "subject", contains: "report" }], actions: [{ type: "forward", to: "cfo@example.net" }] }],
+		});
+		const boundary = "b1";
+		const rawWithAttachment = [
+			"From: Boss <boss@example.com>",
+			"To: alice@example.com",
+			"Subject: Quarterly report",
+			"Message-ID: <rule-att@example.com>",
+			`Content-Type: multipart/mixed; boundary="${boundary}"`,
+			"",
+			`--${boundary}`,
+			"Content-Type: text/plain",
+			"",
+			"See attached.",
+			`--${boundary}`,
+			'Content-Type: text/plain; name="report.txt"',
+			"Content-Transfer-Encoding: base64",
+			'Content-Disposition: attachment; filename="report.txt"',
+			"",
+			Buffer.from("hello file").toString("base64"),
+			`--${boundary}--`,
+			"",
+		].join("\r\n");
+
+		const { ctx, flush } = fakeExecutionCtx();
+		await receiveEmail(rawEmailEvent(rawWithAttachment, "alice@example.com") as any, env, ctx);
+		await flush();
+
+		expect(sent).toHaveLength(1);
+		expect(sent[0].attachments).toHaveLength(1);
+		expect(sent[0].attachments[0].filename).toBe("report.txt");
+		expect(sent[0].attachments[0].type).toBe("text/plain");
+		expect(new TextDecoder().decode(sent[0].attachments[0].content)).toBe("hello file");
+	});
+
 	it("skips document automation when a rule moves mail to Spam or Trash", async () => {
 		const { env, stub, agentCalls } = setup({
 			rules: [{ id: "r1", enabled: true, match: "all", conditions: [{ field: "from", contains: "boss" }], actions: [{ type: "move", folder: "spam" }] }],

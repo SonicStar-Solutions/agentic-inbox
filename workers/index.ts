@@ -84,6 +84,20 @@ function formatReplyTo(replyTo: { name?: string; address?: string }[] | undefine
 	return parts.length > 0 ? parts.join(", ") : null;
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+	let binary = "";
+	const chunk = 0x8000;
+	for (let i = 0; i < bytes.length; i += chunk) {
+		binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+	}
+	return btoa(binary);
+}
+
+function inboundAttachmentToBase64(content: ArrayBuffer | Uint8Array | string): string {
+	if (typeof content === "string") return bytesToBase64(new TextEncoder().encode(content));
+	return bytesToBase64(content instanceof Uint8Array ? content : new Uint8Array(content));
+}
+
 function intQuery(c: AppContext, key: string): number | undefined {
 	const v = c.req.query(key);
 	if (!v) return undefined;
@@ -709,8 +723,26 @@ async function receiveEmail(event: InboundEmailEvent, env: Env, ctx: ExecutionCo
 					const from = fromName ? { email: mailboxId, name: fromName } : mailboxId;
 					const { outgoingMessageId } = generateMessageId(mailboxId.split("@")[1] || "example.com");
 					const html = parsedEmail.html || (parsedEmail.text ? textToHtml(parsedEmail.text) : "");
+					// Forward the original files too, so a forwarded rule never silently drops attachments.
+					const forwardedAttachments = (parsedEmail.attachments ?? []).map((att) => ({
+						content: inboundAttachmentToBase64(att.content),
+						filename: att.filename || "untitled",
+						type: att.mimeType || "application/octet-stream",
+						disposition: (att.disposition === "inline" ? "inline" : "attachment") as "inline" | "attachment",
+						...(att.contentId ? { contentId: att.contentId } : {}),
+					}));
 					ctx.waitUntil(
-						deliverRaw(env.EMAIL, { to: action.to, from, subject: `Fwd: ${parsedEmail.subject || ""}`, html }, outgoingMessageId)
+						deliverRaw(
+							env.EMAIL,
+							{
+								to: action.to,
+								from,
+								subject: `Fwd: ${parsedEmail.subject || ""}`,
+								html,
+								...(forwardedAttachments.length > 0 ? { attachments: forwardedAttachments } : {}),
+							},
+							outgoingMessageId,
+						)
 							.then((delivery) => {
 								if (!delivery.ok) console.error(`Rule forward failed for ${mailboxId}:`, delivery.error);
 							}),
