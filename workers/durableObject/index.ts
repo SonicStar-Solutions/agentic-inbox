@@ -668,6 +668,15 @@ export class MailboxDO extends DurableObject<Env> {
 			.where(eq(schema.emails.id, id))
 			.run();
 
+		// A deleted snoozed email must not leave a stale snooze row (or a live alarm for it).
+		const snoozed = Number(
+			([...this.ctx.storage.sql.exec(`SELECT COUNT(*) AS n FROM snoozed_emails WHERE email_id = ?`, id)][0] as { n: number } | undefined)?.n ?? 0,
+		);
+		if (snoozed > 0) {
+			this.ctx.storage.sql.exec(`DELETE FROM snoozed_emails WHERE email_id = ?`, id);
+			await this.#armAlarm();
+		}
+
 		return emailAttachments;
 	}
 
@@ -688,6 +697,9 @@ export class MailboxDO extends DurableObject<Env> {
 		const deleted = Number(([...sql.exec(`SELECT COUNT(*) AS n FROM emails WHERE ${where}`, cutoffIso)][0] as { n: number }).n);
 		if (deleted === 0) return { deleted: 0, attachments: [] };
 		sql.exec(`DELETE FROM emails WHERE ${where}`, cutoffIso);
+		// Retention can remove a snoozed email; drop its snooze row so no stale alarm/listing remains.
+		sql.exec(`DELETE FROM snoozed_emails WHERE email_id NOT IN (SELECT id FROM emails)`);
+		await this.#armAlarm();
 		this.#notify("emails");
 		return { deleted, attachments };
 	}
@@ -1074,7 +1086,7 @@ export class MailboxDO extends DurableObject<Env> {
 
 	// ── Snooze ──────────────────────────────────────────────────────
 
-	/** Move one email into the hidden snooze folder; the alarm brings it back unread. */
+	/** Move one email into the hidden snooze folder; the alarm restores its original folder, unread. */
 	async snoozeEmail(emailId: string, untilIso: string, options: { silent?: boolean } = {}): Promise<boolean> {
 		const sql = this.ctx.storage.sql;
 		const row = [...sql.exec(`SELECT id FROM emails WHERE id = ?`, emailId)][0];
@@ -1095,10 +1107,18 @@ export class MailboxDO extends DurableObject<Env> {
 		return true;
 	}
 
-	/** Snooze every message of a thread. Returns how many were snoozed (0 = thread not found). */
+	/**
+	 * Snooze the received messages of a thread (Sent, Drafts, Trash and already-snoozed rows are
+	 * left alone). Returns how many were snoozed (0 = no snoozable messages in the thread).
+	 */
 	async snoozeThread(threadId: string, untilIso: string): Promise<number> {
 		const sql = this.ctx.storage.sql;
-		const ids = [...sql.exec(`SELECT id FROM emails WHERE thread_id = ?`, threadId)].map((r: any) => String(r.id));
+		const ids = [
+			...sql.exec(
+				`SELECT id FROM emails WHERE thread_id = ? AND folder_id NOT IN ('sent', 'draft', 'trash', 'snoozed')`,
+				threadId,
+			),
+		].map((r: any) => String(r.id));
 		if (ids.length === 0) return 0;
 		const now = new Date().toISOString();
 		for (const id of ids) {
@@ -1117,12 +1137,15 @@ export class MailboxDO extends DurableObject<Env> {
 		return ids.length;
 	}
 
-	/** Bring a snoozed email back to Inbox unread now. Returns false when it was not snoozed. */
+	/** Bring a snoozed email back to its original folder, unread, now. Returns false when it was not snoozed. */
 	async unsnoozeEmail(emailId: string): Promise<boolean> {
 		const sql = this.ctx.storage.sql;
-		const row = [...sql.exec(`SELECT email_id FROM snoozed_emails WHERE email_id = ?`, emailId)][0];
+		const row = [...sql.exec(`SELECT email_id, original_folder_id FROM snoozed_emails WHERE email_id = ?`, emailId)][0] as
+			| { email_id: string; original_folder_id: string }
+			| undefined;
 		if (!row) return false;
-		sql.exec(`UPDATE emails SET folder_id = ?, read = 0 WHERE id = ?`, Folders.INBOX, emailId);
+		const folder = row.original_folder_id && row.original_folder_id !== SNOOZE_FOLDER ? row.original_folder_id : Folders.INBOX;
+		sql.exec(`UPDATE emails SET folder_id = ?, read = 0 WHERE id = ?`, folder, emailId);
 		sql.exec(`DELETE FROM snoozed_emails WHERE email_id = ?`, emailId);
 		this.#notify("emails");
 		await this.#armAlarm();
@@ -1146,15 +1169,19 @@ export class MailboxDO extends DurableObject<Env> {
 		}));
 	}
 
-	/** Alarm work: return due snoozed emails to Inbox unread. */
+	/** Alarm work: return due snoozed emails to their original folder, unread. */
 	async #restoreDueSnoozes(): Promise<void> {
 		const sql = this.ctx.storage.sql;
 		const due = [
-			...sql.exec(`SELECT email_id FROM snoozed_emails WHERE snooze_until <= ? ORDER BY snooze_until ASC LIMIT 100`, new Date().toISOString()),
-		] as { email_id: string }[];
+			...sql.exec(
+				`SELECT email_id, original_folder_id FROM snoozed_emails WHERE snooze_until <= ? ORDER BY snooze_until ASC LIMIT 100`,
+				new Date().toISOString(),
+			),
+		] as { email_id: string; original_folder_id: string }[];
 		if (due.length === 0) return;
-		for (const { email_id } of due) {
-			sql.exec(`UPDATE emails SET folder_id = ?, read = 0 WHERE id = ?`, Folders.INBOX, email_id);
+		for (const { email_id, original_folder_id } of due) {
+			const folder = original_folder_id && original_folder_id !== SNOOZE_FOLDER ? original_folder_id : Folders.INBOX;
+			sql.exec(`UPDATE emails SET folder_id = ?, read = 0 WHERE id = ?`, folder, email_id);
 			sql.exec(`DELETE FROM snoozed_emails WHERE email_id = ?`, email_id);
 		}
 		this.#notify("emails");
@@ -1370,7 +1397,7 @@ export class MailboxDO extends DurableObject<Env> {
 				`SELECT e.id, e.subject, e.sender, e.sender_name, e.recipient, e.cc, e.bcc, e.date, e.read, e.starred,
 				        e.in_reply_to, e.email_references, e.thread_id, e.folder_id, SUBSTR(e.body, 1, 300) AS snippet
 				 FROM emails e JOIN email_labels el ON el.email_id = e.id
-				 WHERE el.label_id = ? AND e.folder_id != 'trash'
+				 WHERE el.label_id = ? AND e.folder_id NOT IN ('trash', 'snoozed')
 				 ORDER BY e.date DESC LIMIT ? OFFSET ?`,
 				labelId,
 				size,
@@ -1378,7 +1405,7 @@ export class MailboxDO extends DurableObject<Env> {
 			),
 		] as any[];
 		const totalCount = Number(
-			([...sql.exec(`SELECT COUNT(*) AS n FROM email_labels el JOIN emails e ON e.id = el.email_id WHERE el.label_id = ? AND e.folder_id != 'trash'`, labelId)][0] as { n: number }).n,
+			([...sql.exec(`SELECT COUNT(*) AS n FROM email_labels el JOIN emails e ON e.id = el.email_id WHERE el.label_id = ? AND e.folder_id NOT IN ('trash', 'snoozed')`, labelId)][0] as { n: number }).n,
 		);
 		return {
 			emails: emails.map((email) => ({
@@ -1442,6 +1469,8 @@ export class MailboxDO extends DurableObject<Env> {
 					...sql.exec(`SELECT email_id, id, filename FROM attachments WHERE email_id IN (${marks})`, ...ids),
 				] as unknown as { email_id: string; id: string; filename: string }[];
 				sql.exec(`DELETE FROM emails WHERE id IN (${marks})`, ...ids);
+				sql.exec(`DELETE FROM snoozed_emails WHERE email_id IN (${marks})`, ...ids);
+				await this.#armAlarm();
 				return { count: ids.length, attachments };
 			}
 		}

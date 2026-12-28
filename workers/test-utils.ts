@@ -49,43 +49,48 @@ export function makeFakeMailboxStub() {
 		async getFolders() {
 			return [];
 		},
-		snoozed: new Map<string, string>(),
+		snoozed: new Map<string, { until: string; originalFolder: string }>(),
 		async snoozeEmail(emailId: string, untilIso: string) {
 			const row = rows.find((r) => r.email.id === emailId);
 			if (!row) return false;
-			stub.snoozed.set(emailId, untilIso);
+			const originalFolder = stub.snoozed.get(emailId)?.originalFolder ?? row.folder;
+			stub.snoozed.set(emailId, { until: untilIso, originalFolder });
 			row.folder = "snoozed";
 			row.email.read = true;
 			return true;
 		},
 		async snoozeThread(threadId: string, untilIso: string) {
-			const targets = rows.filter((r) => r.email.thread_id === threadId && r.folder !== "snoozed");
+			const targets = rows.filter(
+				(r) => r.email.thread_id === threadId && !["sent", "draft", "trash", "snoozed"].includes(r.folder),
+			);
 			for (const row of targets) {
-				stub.snoozed.set(row.email.id, untilIso);
+				const originalFolder = stub.snoozed.get(row.email.id)?.originalFolder ?? row.folder;
+				stub.snoozed.set(row.email.id, { until: untilIso, originalFolder });
 				row.folder = "snoozed";
 				row.email.read = true;
 			}
 			return targets.length;
 		},
 		async unsnoozeEmail(emailId: string) {
-			if (!stub.snoozed.has(emailId)) return false;
+			const snooze = stub.snoozed.get(emailId);
+			if (!snooze) return false;
 			stub.snoozed.delete(emailId);
 			const row = rows.find((r) => r.email.id === emailId);
 			if (row) {
-				row.folder = "inbox";
+				row.folder = snooze.originalFolder;
 				row.email.read = false;
 			}
 			return true;
 		},
 		async listSnoozed() {
-			return [...stub.snoozed.entries()].map(([email_id, snooze_until]) => {
+			return [...stub.snoozed.entries()].map(([email_id, snooze]) => {
 				const row = rows.find((r) => r.email.id === email_id);
 				return {
 					email_id,
 					thread_id: row?.email.thread_id ?? null,
 					subject: row?.email.subject ?? null,
 					sender: row?.email.sender ?? null,
-					snooze_until,
+					snooze_until: snooze.until,
 				};
 			});
 		},

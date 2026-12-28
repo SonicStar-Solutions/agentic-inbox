@@ -41,14 +41,32 @@ describe("snooze API", () => {
 		]);
 	});
 
-	it("snoozes a whole thread", async () => {
+	it("snoozes only received mail in a thread, leaving Sent and Drafts alone", async () => {
 		const { env, stub } = setup();
+		stub.rows.push(
+			{ folder: "sent", email: { id: "s1", thread_id: "t1", subject: "Re: One", sender: "alice@example.com", read: true }, attachments: [] },
+			{ folder: "draft", email: { id: "d1", thread_id: "t1", subject: "Re: One", sender: "alice@example.com", read: true }, attachments: [] },
+		);
 		const res = await call(env, "/threads/t1/snooze", jsonPost({ until: later() }));
 
 		expect(res.status).toBe(200);
 		expect(await res.json()).toMatchObject({ status: "snoozed", thread_id: "t1", count: 2 });
 		expect(stub.rows.filter((r) => r.folder === "snoozed").map((r) => r.email.id)).toEqual(["e1", "e2"]);
 		expect(stub.rows.find((r) => r.email.id === "e3")?.folder).toBe("inbox");
+		expect(stub.rows.find((r) => r.email.id === "s1")?.folder).toBe("sent");
+		expect(stub.rows.find((r) => r.email.id === "d1")?.folder).toBe("draft");
+	});
+
+	it("unsnoozing returns an email to the folder it was snoozed from", async () => {
+		const { env, stub } = setup();
+		stub.rows.push({ folder: "archive", email: { id: "a1", thread_id: "t9", subject: "Filed", sender: "a@example.net", read: true }, attachments: [] });
+		await call(env, "/emails/a1/snooze", jsonPost({ until: later() }));
+		expect(stub.rows.find((r) => r.email.id === "a1")?.folder).toBe("snoozed");
+
+		const res = await call(env, "/snoozed/a1", { method: "DELETE" });
+
+		expect(res.status).toBe(204);
+		expect(stub.rows.find((r) => r.email.id === "a1")).toMatchObject({ folder: "archive", email: { read: false } });
 	});
 
 	it("unsnoozes immediately, returning the email to Inbox unread", async () => {
