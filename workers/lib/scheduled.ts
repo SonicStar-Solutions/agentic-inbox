@@ -141,6 +141,21 @@ export async function deleteScheduledAttachments(bucket: Env["BUCKET"], keys: st
 	await bucket.delete(keys);
 }
 
+/**
+ * Finish a successfully delivered scheduled send: remove its R2 blobs first, then the SQL row.
+ * If R2 deletion fails the row stays in the table (the caller marks it failed) so its payload
+ * still records the keys and a later cancel can clean them up — blobs are never orphaned.
+ */
+export async function finalizeScheduledSend(
+	sql: { exec(query: string, ...params: unknown[]): unknown },
+	bucket: Env["BUCKET"],
+	rowId: string,
+	attachmentKeys: string[],
+): Promise<void> {
+	await deleteScheduledAttachments(bucket, attachmentKeys);
+	sql.exec(`DELETE FROM scheduled_emails WHERE id = ?`, rowId);
+}
+
 /** Returns the normalised ISO time, or an error message. */
 export function validateSendAt(sendAt: string, now: Date = new Date()): { ok: true; iso: string } | { ok: false; error: string } {
 	const t = new Date(sendAt).getTime();

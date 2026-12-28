@@ -7,6 +7,7 @@ import { makeFakeEnv } from "../test-utils";
 import {
 	base64DecodedSize,
 	deleteScheduledAttachments,
+	finalizeScheduledSend,
 	InvalidScheduledAttachmentError,
 	loadScheduledAttachments,
 	ScheduleRequestSchema,
@@ -105,5 +106,21 @@ describe("scheduled attachments", () => {
 		await expect(
 			loadScheduledAttachments(env.BUCKET, [{ key: "attachments/scheduled/job-1/x/missing.txt", filename: "missing.txt", type: "text/plain", disposition: "attachment" }]),
 		).rejects.toThrow("missing");
+	});
+
+	it("finalizeScheduledSend keeps the SQL row when R2 cleanup fails, so the keys are not orphaned", async () => {
+		const { env } = makeFakeEnv();
+		const sqlCalls: string[] = [];
+		const sql = { exec: (query: string) => { sqlCalls.push(query); return []; } };
+		const failingBucket = { delete: async () => { throw new Error("R2 down"); } } as any;
+
+		await expect(
+			finalizeScheduledSend(sql, failingBucket, "s1", ["attachments/scheduled/s1/x/a.txt"]),
+		).rejects.toThrow("R2 down");
+		expect(sqlCalls).toEqual([]);
+
+		env.BUCKET.delete = async () => {};
+		await finalizeScheduledSend(sql, env.BUCKET, "s1", ["attachments/scheduled/s1/x/a.txt"]);
+		expect(sqlCalls).toEqual([expect.stringContaining("DELETE FROM scheduled_emails")]);
 	});
 });

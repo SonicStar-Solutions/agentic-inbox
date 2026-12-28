@@ -19,11 +19,13 @@ import { aliasesOf } from "../lib/aliases";
 import { readMailboxSettings } from "../lib/mailbox-settings";
 import {
 	deleteScheduledAttachments,
+	finalizeScheduledSend,
 	loadScheduledAttachments,
 	type ScheduleRequest,
 	type ScheduledAttachmentMeta,
 	type ScheduledEmailSummary,
 } from "../lib/scheduled";
+import { purgeMailbox } from "../lib/mailbox-purge";
 import { storeAttachments } from "../lib/attachments";
 import type { EmailFull } from "../lib/schemas";
 import { attachLabels, labelIdFromName, MAX_LABELS, type Label, type LabelColor, type LabelWithCount } from "../lib/labels";
@@ -1132,8 +1134,9 @@ export class MailboxDO extends DurableObject<Env> {
 				attachmentKeys = attachments.map((a) => a.key);
 				const loaded = attachments.length > 0 ? await loadScheduledAttachments(this.env.BUCKET, attachments) : undefined;
 				await this.#sendScheduled(mailboxId, { ...request, email: { ...request.email, attachments: loaded } });
-				sql.exec(`DELETE FROM scheduled_emails WHERE id = ?`, row.id);
-				await deleteScheduledAttachments(this.env.BUCKET, attachmentKeys);
+				// Blobs are removed before the row: if R2 cleanup fails, the row (marked failed below)
+				// still records the keys so a cancel retry can remove them.
+				await finalizeScheduledSend(sql, this.env.BUCKET, row.id, attachmentKeys);
 			} catch (e) {
 				const message = (e as Error)?.message || "unknown error";
 				console.error(`Scheduled send ${row.id} failed:`, message);
@@ -1229,25 +1232,15 @@ export class MailboxDO extends DurableObject<Env> {
 		scheduledAttachmentKeys: string[];
 	}> {
 		this.#notify("all");
-		const sql = this.ctx.storage.sql;
-		const attachments = [
-			...sql.exec(`SELECT email_id, id, filename FROM attachments`),
-		] as unknown as { email_id: string; id: string; filename: string }[];
-		const scheduledAttachmentKeys: string[] = [];
-		for (const row of [...sql.exec(`SELECT payload FROM scheduled_emails`)] as { payload: string }[]) {
-			try {
-				const parsed = JSON.parse(row.payload) as { attachments?: ScheduledAttachmentMeta[] };
-				for (const att of parsed.attachments ?? []) {
-					if (typeof att?.key === "string") scheduledAttachmentKeys.push(att.key);
-				}
-			} catch {
-				// Malformed scheduled payload: nothing to clean up.
-			}
-		}
-		await this.ctx.storage.deleteAll();
-		applyMigrations(this.ctx.storage.sql, mailboxMigrations, this.ctx.storage);
-		this.#fts = this.#setupFts();
-		return { attachments, scheduledAttachmentKeys };
+		return purgeMailbox({
+			sql: this.ctx.storage.sql as any,
+			bucket: this.env.BUCKET,
+			deleteAll: () => this.ctx.storage.deleteAll(),
+			reset: () => {
+				applyMigrations(this.ctx.storage.sql, mailboxMigrations, this.ctx.storage);
+				this.#fts = this.#setupFts();
+			},
+		});
 	}
 
 	// ── Labels ─────────────────────────────────────────────────────
