@@ -27,6 +27,23 @@ describe("MailboxDO snooze interactions", () => {
 		expect(labels).toEqual([{ id: "l1", name: "Work", color: "slate", count: 2 }]);
 	});
 
+	it("snoozeEmail only accepts received mail and rejects Sent/Draft/Trash/snoozed", async () => {
+		const queries: { query: string; params: unknown[] }[] = [];
+		const sql = {
+			exec: vi.fn((query: string, ...params: unknown[]) => {
+				queries.push({ query, params });
+				return [];
+			}),
+		};
+		const mailbox = Object.create(MailboxDO.prototype) as MailboxDO;
+		(mailbox as any).ctx = { storage: { sql } };
+
+		expect(await mailbox.snoozeEmail("s1", "2099-01-01T00:00:00.000Z", { silent: true })).toBe(false);
+		expect(queries).toHaveLength(1);
+		expect(queries[0].query).toContain("folder_id NOT IN ('sent', 'draft', 'trash', 'snoozed')");
+		expect(queries[0].params).toEqual(["s1"]);
+	});
+
 	it("deleteFolder repoints snoozed rows that came from the deleted folder to Archive", async () => {
 		const sqlCalls: { query: string; params: unknown[] }[] = [];
 		const db = {

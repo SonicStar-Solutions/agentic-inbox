@@ -1091,7 +1091,13 @@ export class MailboxDO extends DurableObject<Env> {
 	/** Move one email into the hidden snooze folder; the alarm restores its original folder, unread. */
 	async snoozeEmail(emailId: string, untilIso: string, options: { silent?: boolean } = {}): Promise<boolean> {
 		const sql = this.ctx.storage.sql;
-		const row = [...sql.exec(`SELECT id FROM emails WHERE id = ?`, emailId)][0];
+		// Only received mail can be snoozed: Sent, Drafts, Trash and already-snoozed rows are rejected.
+		const row = [
+			...sql.exec(
+				`SELECT id FROM emails WHERE id = ? AND folder_id NOT IN ('sent', 'draft', 'trash', 'snoozed')`,
+				emailId,
+			),
+		][0];
 		if (!row) return false;
 		sql.exec(
 			`INSERT INTO snoozed_emails (email_id, original_folder_id, snooze_until, created_at)

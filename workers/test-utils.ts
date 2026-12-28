@@ -52,7 +52,7 @@ export function makeFakeMailboxStub() {
 		snoozed: new Map<string, { until: string; originalFolder: string }>(),
 		async snoozeEmail(emailId: string, untilIso: string) {
 			const row = rows.find((r) => r.email.id === emailId);
-			if (!row) return false;
+			if (!row || ["sent", "draft", "trash", "snoozed"].includes(row.folder)) return false;
 			const originalFolder = stub.snoozed.get(emailId)?.originalFolder ?? row.folder;
 			stub.snoozed.set(emailId, { until: untilIso, originalFolder });
 			row.folder = "snoozed";

@@ -141,6 +141,10 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	};
 
 	const hasThread = allMessages.length > 1;
+	// Only received mail can be snoozed; Sent, Drafts and Trash have no Snooze action.
+	const snoozeFolder = email.folder_id ?? folder;
+	const snoozeDisabled =
+		snoozeFolder === Folders.SENT || snoozeFolder === Folders.DRAFT || snoozeFolder === Folders.TRASH;
 	const handleSnooze = async (until: Date) => {
 		if (!mailboxId) return;
 		try {
@@ -189,7 +193,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				onMove={handleMove}
 				onViewSource={() => setSourceViewEmail(email)}
 				onDelete={handleDelete}
-				onSnooze={isDraftFolder ? undefined : handleSnooze}
+				onSnooze={snoozeDisabled ? undefined : handleSnooze}
 			/>
 
 			<EmailPanelHeader
