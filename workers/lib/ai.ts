@@ -208,3 +208,47 @@ export async function verifyDraft(
 function normalizeWhitespace(s: string): string {
 	return s.replace(/\s+/g, " ").trim();
 }
+
+// ── Compose Rewrite ────────────────────────────────────────────────
+
+export const REWRITE_TONES = ["formal", "concise", "expand", "fix"] as const;
+export type RewriteTone = (typeof REWRITE_TONES)[number];
+
+const REWRITE_INSTRUCTIONS: Record<RewriteTone, string> = {
+	formal: "Rewrite this email draft to be professional, polite, and formal.",
+	concise: "Rewrite this email draft to be brief, clear, and straight to the point.",
+	expand: "Elaborate and expand this email draft with polite context and complete thoughts.",
+	fix: "Fix any grammar, spelling, punctuation, and phrasing issues while preserving the original tone.",
+};
+
+/**
+ * Rewrite an email draft in the requested tone. Throws when the model fails or
+ * returns nothing usable, so the route can report the failure to the composer.
+ */
+export async function rewriteDraft(
+	ai: Ai,
+	text: string,
+	tone: RewriteTone = "fix",
+	model: string = MODEL_DEFAULTS.composeRewrite,
+): Promise<string> {
+	const prompt = `${REWRITE_INSTRUCTIONS[tone] ?? REWRITE_INSTRUCTIONS.fix}
+Preserve the core meaning, any links, numbers, dates, and sign-offs.
+Output ONLY the rewritten email text — no introductions, quotes, or explanations.`;
+
+	const response = (await ai.run(
+		// @ts-expect-error — model is configurable, so not in the generated union
+		model,
+		{
+			messages: [
+				{ role: "system", content: prompt },
+				{ role: "user", content: text },
+			],
+			max_tokens: 1024,
+			temperature: 0.3,
+		},
+	)) as unknown;
+
+	const rewritten = extractAiText(response)?.trim();
+	if (!rewritten) throw new Error("The model returned an empty rewrite");
+	return rewritten;
+}

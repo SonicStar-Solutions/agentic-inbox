@@ -5,6 +5,7 @@
 
 import type { FolderTarget, ImapImportStatus, ImportSecurity, ProbeResult } from "shared/import";
 import type { Config, Email, Folder, Mailbox } from "~/types";
+import type { RewriteTone } from "~/lib/ai-rewrite";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -170,6 +171,8 @@ const api = {
 		post<void>(`/api/v1/mailboxes/${mailboxId}/emails/${emailId}/reply`, email),
 	forwardEmail: (mailboxId: string, emailId: string, email: unknown) =>
 		post<void>(`/api/v1/mailboxes/${mailboxId}/emails/${emailId}/forward`, email),
+	rewriteCompose: (mailboxId: string, text: string, tone: RewriteTone) =>
+		post<{ rewritten: string }>(`/api/v1/mailboxes/${mailboxId}/ai/compose-rewrite`, { text, tone }),
 
 	// Folders
 	listFolders: (mailboxId: string) =>

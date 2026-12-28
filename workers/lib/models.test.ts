@@ -12,8 +12,13 @@ describe("resolveModel (#41)", () => {
 	});
 
 	it("uses a non-empty per-role override and ignores blanks", () => {
-		const env = { AI_MODEL_INJECTION_SCANNER: " @cf/google/gemma-4-26b-a4b-it ", AI_MODEL_AGENT: "  " };
+		const env = {
+			AI_MODEL_INJECTION_SCANNER: " @cf/google/gemma-4-26b-a4b-it ",
+			AI_MODEL_COMPOSE_REWRITE: " @cf/example/rewriter ",
+			AI_MODEL_AGENT: "  ",
+		};
 		expect(resolveModel(env, "injectionScanner")).toBe("@cf/google/gemma-4-26b-a4b-it");
+		expect(resolveModel(env, "composeRewrite")).toBe("@cf/example/rewriter");
 		expect(resolveModel(env, "agent")).toBe(MODEL_DEFAULTS.agent);
 		expect(resolveModel(env, "autoDraft")).toBe(MODEL_DEFAULTS.autoDraft);
 	});

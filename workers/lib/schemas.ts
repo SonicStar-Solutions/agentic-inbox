@@ -94,3 +94,9 @@ export const SendEmailResponseSchema = z.object({
 	id: z.string(),
 	status: z.string(),
 });
+
+/** POST /api/v1/mailboxes/:mailboxId/ai/compose-rewrite */
+export const ComposeRewriteSchema = z.object({
+	text: z.string().trim().min(1).max(20_000),
+	tone: z.enum(["formal", "concise", "expand", "fix"]).default("fix"),
+});
