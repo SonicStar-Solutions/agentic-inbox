@@ -5,7 +5,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/durable-sqlite";
-import { eq, and, or, asc, desc, sql } from "drizzle-orm";
+import { eq, ne, and, or, asc, desc, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { Folders } from "../../shared/folders";
@@ -227,7 +227,8 @@ export class MailboxDO extends DurableObject<Env> {
 
 		const offset = before ? 0 : (page - 1) * limit;
 
-		const conditions: SQL[] = [];
+		// The hidden snooze folder is never listed, even when requested by id/name or unfiltered.
+		const conditions: SQL[] = [ne(schema.emails.folder_id, SNOOZE_FOLDER)];
 		if (folder) {
 			conditions.push(
 				sql`${schema.emails.folder_id} = (SELECT id FROM folders WHERE name = ${folder} OR id = ${folder} LIMIT 1)`,
@@ -283,7 +284,7 @@ export class MailboxDO extends DurableObject<Env> {
 	 */
 	async countEmails(options: { folder?: string; thread_id?: string } = {}) {
 		const { folder, thread_id } = options;
-		const conditions: string[] = [];
+		const conditions: string[] = [`folder_id != '${SNOOZE_FOLDER}'`];
 		const params: (string | number)[] = [];
 
 		if (folder) {
@@ -350,6 +351,7 @@ export class MailboxDO extends DurableObject<Env> {
 						COALESCE(in_reply_to, id) as draft_group_key
 					FROM emails
 					WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
+						AND folder_id != 'snoozed'
 				),
 				draft_stats AS (
 					SELECT
@@ -404,6 +406,7 @@ export class MailboxDO extends DurableObject<Env> {
 					${NORMALIZED_SUBJECT_SQL} as normalized_subject
 				FROM emails
 				WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
+					AND folder_id != 'snoozed'
 			),
 			thread_to_conversation AS (
 				SELECT
@@ -423,6 +426,7 @@ export class MailboxDO extends DurableObject<Env> {
 				FROM emails e
 				LEFT JOIN thread_to_conversation tc
 					ON COALESCE(e.thread_id, e.id) = tc.raw_thread_id
+				WHERE e.folder_id != 'snoozed'
 			),
 			conversation_stats AS (
 				SELECT
@@ -436,6 +440,7 @@ export class MailboxDO extends DurableObject<Env> {
 				WHERE conversation_id IN (
 					SELECT DISTINCT conversation_id FROM all_emails_with_conversation
 					WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
+						AND folder_id != 'snoozed'
 				)
 				GROUP BY conversation_id
 			),
@@ -505,7 +510,8 @@ export class MailboxDO extends DurableObject<Env> {
 				...this.ctx.storage.sql.exec(
 					`SELECT COUNT(DISTINCT COALESCE(in_reply_to, id)) as total
 					 FROM emails
-					 WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)`,
+					 WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
+						AND folder_id != 'snoozed'`,
 					folder,
 				),
 			][0] as { total: number } | undefined;
@@ -522,6 +528,7 @@ export class MailboxDO extends DurableObject<Env> {
 					${NORMALIZED_SUBJECT_SQL} as normalized_subject
 					FROM emails
 					WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
+						AND folder_id != 'snoozed'
 				),
 				thread_to_conversation AS (
 					SELECT
