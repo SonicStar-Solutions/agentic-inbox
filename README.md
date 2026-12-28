@@ -84,6 +84,25 @@ npm run deploy
 
 `DOMAINS` accepts a comma-separated list, for example `"DOMAINS": "example.com,example.org"` in `wrangler.jsonc`. The home page then shows a domain picker when you create a mailbox, and the API rejects mailboxes on domains that are not listed. Enable Email Routing (and Email Service for sending) on **each** domain and point each catch-all rule at this Worker; mail is routed to the mailbox matching the SMTP envelope recipient.
 
+### Feature flags and version
+
+`GET /api/v1/config` reports the deployment's domains, allowed addresses, capabilities and version:
+
+```json
+{
+  "domains": ["example.com"],
+  "emailAddresses": [],
+  "features": { "aiAgent": true, "mcp": true },
+  "version": "1.0.0"
+}
+```
+
+- `ENABLE_AI_AGENT` — defaults to on. Set to `false` or `0` to disable the AI agent, auto-draft triggers and the `/agents/*` routes. It also reports disabled when the `AI` or `EMAIL_AGENT` binding is missing.
+- `ENABLE_MCP` — defaults to on. Set to `false` or `0` to disable `/mcp`. It also reports disabled when the `EMAIL_MCP` binding is missing.
+- `APP_VERSION` — optional string returned as `version`. Defaults to `0.0.0-dev`.
+
+Disabled routes return `404`.
+
 ### Using the HTTP API from scripts and other apps
 
 Everything the web app does goes through `/api/v1`, which is protected by Cloudflare Access like the rest of the app. For scripts, servers or mobile apps, use an [Access service token](https://developers.cloudflare.com/cloudflare-one/identity/service-tokens/):

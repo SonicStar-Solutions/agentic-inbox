@@ -10,6 +10,7 @@ import { createRequestHandler } from "react-router";
 import { app as apiApp, receiveEmail } from "./index";
 import { EmailMCP } from "./mcp";
 import { runRetention } from "./lib/retention";
+import { registerAgentRoutes, registerMcpRoutes } from "./lib/feature-routes";
 import type { Env } from "./types";
 
 export { MailboxDO } from "./durableObject";
@@ -86,22 +87,13 @@ app.use("*", async (c, next) => {
 // MCP server endpoint — used by AI coding tools (ProtoAgent, Claude Code, Cursor, etc.)
 // Must be before API routes and React Router catch-all
 const mcpHandler = EmailMCP.serve("/mcp", { binding: "EMAIL_MCP" });
-app.all("/mcp", async (c) => {
-	return mcpHandler.fetch(c.req.raw, c.env, c.executionCtx as ExecutionContext);
-});
-app.all("/mcp/*", async (c) => {
-	return mcpHandler.fetch(c.req.raw, c.env, c.executionCtx as ExecutionContext);
-});
+registerMcpRoutes(app, (req, env, ctx) => mcpHandler.fetch(req, env, ctx));
 
 // Mount the API routes
 app.route("/", apiApp);
 
 // Agent WebSocket routing - must be before React Router catch-all
-app.all("/agents/*", async (c) => {
-	const response = await routeAgentRequest(c.req.raw, c.env);
-	if (response) return response;
-	return c.text("Agent not found", 404);
-});
+registerAgentRoutes(app, (req, env) => routeAgentRequest(req, env));
 
 // React Router catch-all: serves the SPA for all non-API routes
 app.all("*", (c) => {

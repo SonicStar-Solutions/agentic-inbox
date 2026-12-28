@@ -4,7 +4,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import type { FolderTarget, ImapImportStatus, ImportSecurity, ProbeResult } from "shared/import";
-import type { Email, Folder, Mailbox } from "~/types";
+import type { Config, Email, Folder, Mailbox } from "~/types";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -98,8 +98,7 @@ interface EmailListResponse {
 
 const api = {
 	// Config
-	getConfig: () =>
-		get<{ domains: string[]; emailAddresses: string[] }>("/api/v1/config"),
+	getConfig: () => get<Config>("/api/v1/config"),
 
 	// Mailboxes
 	listMailboxes: () => get<Mailbox[]>("/api/v1/mailboxes"),
