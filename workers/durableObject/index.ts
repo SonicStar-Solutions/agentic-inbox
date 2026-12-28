@@ -32,7 +32,7 @@ import { attachLabels, labelIdFromName, MAX_LABELS, type Label, type LabelColor,
 import { buildBulkWhere, type BulkRequest } from "../lib/bulk";
 import { buildContacts, type Contact, type ContactSource } from "../lib/contacts";
 import { resolveSnoozeFolder, SNOOZE_FOLDER, type SnoozeSummary } from "../lib/snooze";
-import { IDEMPOTENCY_TTL_MS, type IdempotencyClaim } from "../lib/idempotency";
+import { ensureIdempotencySchema, IDEMPOTENCY_TTL_MS, type IdempotencyClaim } from "../lib/idempotency";
 
 /**
  * SQL expression to normalize email subjects by stripping common
@@ -1717,16 +1717,7 @@ export class MailboxDO extends DurableObject<Env> {
 	 */
 	async claimIdempotencyKey(key: string, requestHash: string, now: Date = new Date()): Promise<IdempotencyClaim> {
 		const sql = this.ctx.storage.sql;
-		sql.exec(
-			`CREATE TABLE IF NOT EXISTS idempotency_keys (
-				key TEXT PRIMARY KEY,
-				request_hash TEXT NOT NULL,
-				claim_token TEXT NOT NULL,
-				status INTEGER,
-				body TEXT,
-				created_at TEXT NOT NULL
-			)`,
-		);
+		ensureIdempotencySchema(sql as any);
 		sql.exec(`DELETE FROM idempotency_keys WHERE created_at < ?`, new Date(now.getTime() - IDEMPOTENCY_TTL_MS).toISOString());
 		const existing = [
 			...sql.exec(`SELECT request_hash, status, body FROM idempotency_keys WHERE key = ?`, key),

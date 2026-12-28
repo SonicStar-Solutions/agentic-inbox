@@ -15,6 +15,46 @@ export type IdempotencyClaim =
 	| { state: "conflict" }
 	| { state: "replay"; status: number; body: string };
 
+export interface IdempotencySql {
+	exec(query: string, ...params: unknown[]): Iterable<Record<string, unknown>>;
+}
+
+/**
+ * Ensure the idempotency table exists with a `claim_token` column.
+ *
+ * Deployments created by an earlier build have `idempotency_keys` without `claim_token`, and
+ * CREATE TABLE IF NOT EXISTS does not alter an existing table. Detect the missing column with
+ * PRAGMA table_info, add it, and backfill every existing row with its own random token (one
+ * UPDATE per row) before any claim SQL uses the column. Existing completed rows keep their
+ * replay state; existing pending rows remain pending under their new unique token.
+ */
+export function ensureIdempotencySchema(sql: IdempotencySql): void {
+	sql.exec(
+		`CREATE TABLE IF NOT EXISTS idempotency_keys (
+			key TEXT PRIMARY KEY,
+			request_hash TEXT NOT NULL,
+			claim_token TEXT NOT NULL,
+			status INTEGER,
+			body TEXT,
+			created_at TEXT NOT NULL
+		)`,
+	);
+	const columns = [...sql.exec(`PRAGMA table_info(idempotency_keys)`)].map((row) => String(row.name ?? ""));
+	if (!columns.includes("claim_token")) {
+		sql.exec(`ALTER TABLE idempotency_keys ADD COLUMN claim_token TEXT`);
+	}
+	// Backfill every row without a token (all rows of a pre-upgrade table, or rows left by a
+	// partial upgrade) with a unique token, one UPDATE per row.
+	const untokened = [...sql.exec(`SELECT key FROM idempotency_keys WHERE claim_token IS NULL OR claim_token = ''`)];
+	for (const row of untokened) {
+		sql.exec(
+			`UPDATE idempotency_keys SET claim_token = ? WHERE key = ? AND (claim_token IS NULL OR claim_token = '')`,
+			crypto.randomUUID(),
+			String(row.key),
+		);
+	}
+}
+
 /** Stable request fingerprint: method + path + raw body. */
 export async function hashIdempotentRequest(method: string, pathname: string, body: string): Promise<string> {
 	const data = new TextEncoder().encode(`${method} ${pathname}\n${body}`);
