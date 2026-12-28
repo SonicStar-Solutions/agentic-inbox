@@ -31,8 +31,8 @@ describe("resolveSnoozeFolder", () => {
 		expect(resolveSnoozeFolder("projects", existing)).toBe("projects");
 	});
 
-	it("falls back to Inbox when the original folder was deleted or missing", () => {
-		expect(resolveSnoozeFolder("deleted-folder", existing)).toBe("inbox");
+	it("falls back to Archive when the original folder was deleted, and Inbox when no folder was stored", () => {
+		expect(resolveSnoozeFolder("deleted-folder", existing)).toBe("archive");
 		expect(resolveSnoozeFolder(null, existing)).toBe("inbox");
 		expect(resolveSnoozeFolder("", existing)).toBe("inbox");
 	});

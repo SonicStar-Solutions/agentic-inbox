@@ -9,14 +9,15 @@ export const SNOOZE_FOLDER = "snoozed";
 
 /**
  * The folder a snoozed email should return to: its stored original folder when that folder still
- * exists (and is not the hidden snooze folder itself), otherwise Inbox.
+ * exists (and is not the hidden snooze folder itself). A deleted/missing original folder falls
+ * back to Archive — where deleting a folder moves its mail — and a missing original id to Inbox.
  */
 export function resolveSnoozeFolder(
 	originalFolderId: string | null | undefined,
 	folderExists: (folderId: string) => boolean,
 ): string {
 	if (!originalFolderId || originalFolderId === SNOOZE_FOLDER) return Folders.INBOX;
-	return folderExists(originalFolderId) ? originalFolderId : Folders.INBOX;
+	return folderExists(originalFolderId) ? originalFolderId : Folders.ARCHIVE;
 }
 
 export interface SnoozeSummary {
