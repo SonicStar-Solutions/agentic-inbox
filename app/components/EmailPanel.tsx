@@ -50,6 +50,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const { closePanel, startCompose } = useUIStore();
 	const toastManager = useKumoToastManager();
 	const [isSending, setIsSending] = useState(false);
+	const [unsubscribed, setUnsubscribed] = useState(false);
 	const [sourceViewEmail, setSourceViewEmail] = useState<Email | null>(null);
 	const [expandedMessages, setExpandedMessages] = useState<Set<string>>(new Set());
 	const [previewImage, setPreviewImage] = useState<{ url: string; filename: string } | null>(null);
@@ -69,6 +70,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	// Using allMessages as a dependency would reset user expand/collapse state on background refetches.
 	const currentEmailId = email?.id;
 	useEffect(() => { if (allMessages.length > 1) setExpandedMessages(new Set([allMessages[0].id])); }, [currentEmailId]); // eslint-disable-line react-hooks/exhaustive-deps
+	useEffect(() => { setUnsubscribed(false); }, [currentEmailId]);
 
 	const toggleExpand = (msgId: string) => { setExpandedMessages((prev) => { const next = new Set(prev); if (next.has(msgId)) next.delete(msgId); else next.add(msgId); return next; }); };
 
@@ -158,6 +160,25 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 			});
 		}
 	};
+	const canUnsubscribe = (email.list_unsubscribe?.length ?? 0) > 0 && !unsubscribed;
+	const handleUnsubscribe = async () => {
+		if (!mailboxId) return;
+		try {
+			const result = await api.unsubscribeEmail(mailboxId, email.id);
+			if (result.status === "unsubscribed") {
+				setUnsubscribed(true);
+				toastManager.add({ title: "Unsubscribed" });
+			} else if (result.url) {
+				if (result.method === "email") window.location.href = result.url;
+				else window.open(result.url, "_blank", "noopener,noreferrer");
+			}
+		} catch (err) {
+			toastManager.add({
+				title: err instanceof Error && err.message ? err.message : "Could not unsubscribe.",
+				variant: "error",
+			});
+		}
+	};
 
 	return (
 		<div className="flex flex-col h-full">
@@ -194,6 +215,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				onViewSource={() => setSourceViewEmail(email)}
 				onDelete={handleDelete}
 				onSnooze={snoozeDisabled ? undefined : handleSnooze}
+				onUnsubscribe={canUnsubscribe ? handleUnsubscribe : undefined}
 			/>
 
 			<EmailPanelHeader

@@ -124,6 +124,10 @@ const api = {
 		),
 	unsnoozeEmail: (mailboxId: string, emailId: string) =>
 		del<void>(`/api/v1/mailboxes/${mailboxId}/snoozed/${emailId}`),
+	unsubscribeEmail: (mailboxId: string, emailId: string) =>
+		post<{ status: "unsubscribed" | "manual"; method: "one-click" | "link" | "email"; url?: string }>(
+			`/api/v1/mailboxes/${mailboxId}/emails/${emailId}/unsubscribe`,
+		),
 	scheduleEmail: (mailboxId: string, body: unknown) =>
 		post<{ id: string; send_at: string }>(`/api/v1/mailboxes/${mailboxId}/emails/schedule`, body),
 	listScheduled: async (mailboxId: string) => {
