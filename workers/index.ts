@@ -8,7 +8,8 @@ import { cors } from "hono/cors";
 import PostalMime from "postal-mime";
 import { getAgentByName } from "agents";
 import { z } from "zod";
-import { deliverEmail } from "./lib/send";
+import { deliverEmail, deliverRaw } from "./lib/send";
+import { planInboundActions, validateRuleSettings } from "./lib/rules";
 import { storeAttachments, type StoredAttachment } from "./lib/attachments";
 import {
 	validateSender,
@@ -203,7 +204,7 @@ app.put("/api/v1/mailboxes/:mailboxId", async (c) => {
 	const mailboxId = c.req.param("mailboxId")!;
 	const { settings } = (await c.req.json().catch(() => ({}))) as { settings?: Record<string, unknown> };
 	if (!settings || typeof settings !== "object") return c.json({ error: "settings object required" }, 400);
-	const settingsError = validateAgentSettings(settings) ?? validateRetentionDays(settings.retentionDays, { allowNull: true });
+	const settingsError = validateAgentSettings(settings) ?? validateRetentionDays(settings.retentionDays, { allowNull: true }) ?? validateRuleSettings(settings);
 	if (settingsError) return c.json({ error: settingsError }, 400);
 	const key = `mailboxes/${mailboxId}.json`;
 	if (!(await c.env.BUCKET.head(key))) return c.json({ error: "Not found" }, 404);
@@ -616,6 +617,7 @@ async function receiveEmail(event: InboundEmailEvent, env: Env, ctx: ExecutionCo
 	if (!(await env.BUCKET.head(`mailboxes/${mailboxId}.json`))) { console.log(`Ignoring email for ${mailboxId}: mailbox does not exist`); return; }
 
 	const stub = env.MAILBOX.get(env.MAILBOX.idFromName(mailboxId));
+	const mailboxSettings = await readMailboxSettings(env.BUCKET, mailboxId);
 
 	const attachmentData: StoredAttachment[] = [];
 	if (parsedEmail.attachments) {
@@ -667,8 +669,66 @@ async function receiveEmail(event: InboundEmailEvent, env: Env, ctx: ExecutionCo
 		thread_id: threadId, message_id: originalMessageId, raw_headers: JSON.stringify(parsedEmail.headers),
 	}, attachmentData);
 
+	// Mail rules / blocked senders (evaluated after storing, before automation).
+	const senderEmail = (parsedEmail.from?.address || "").toLowerCase();
+	const ruleActions = planInboundActions(mailboxSettings, {
+		from: senderEmail,
+		to: [...allRecipients, ...ccRecipients].join(", "),
+		subject: parsedEmail.subject || "",
+		hasAttachment: attachmentData.length > 0,
+	});
+	let hideFromAutomation = false;
+	for (const action of ruleActions) {
+		try {
+			switch (action.type) {
+				case "move":
+					await (stub as any).moveEmail(messageId, action.folder);
+					if (action.folder === Folders.SPAM || action.folder === Folders.TRASH) hideFromAutomation = true;
+					break;
+				case "trash":
+					await (stub as any).moveEmail(messageId, Folders.TRASH);
+					hideFromAutomation = true;
+					break;
+				case "star":
+					await (stub as any).updateEmail(messageId, { starred: true });
+					break;
+				case "mark_read":
+					await (stub as any).updateEmail(messageId, { read: true });
+					break;
+				case "label": {
+					const labels = (await (stub as any).listLabels()) as { id: string; name: string }[];
+					let label = labels.find((l) => l.name.toLowerCase() === action.label.toLowerCase());
+					if (!label) label = await (stub as any).createLabel(action.label, "slate");
+					if (label && typeof label.id === "string") {
+						await (stub as any).bulkUpdate({ action: "label", ids: [messageId], labelId: label.id });
+					}
+					break;
+				}
+				case "forward": {
+					const fromName = typeof mailboxSettings.fromName === "string" ? mailboxSettings.fromName.trim() : "";
+					const from = fromName ? { email: mailboxId, name: fromName } : mailboxId;
+					const { outgoingMessageId } = generateMessageId(mailboxId.split("@")[1] || "example.com");
+					const html = parsedEmail.html || (parsedEmail.text ? textToHtml(parsedEmail.text) : "");
+					ctx.waitUntil(
+						deliverRaw(env.EMAIL, { to: action.to, from, subject: `Fwd: ${parsedEmail.subject || ""}`, html }, outgoingMessageId)
+							.then((delivery) => {
+								if (!delivery.ok) console.error(`Rule forward failed for ${mailboxId}:`, delivery.error);
+							}),
+					);
+					break;
+				}
+			}
+		} catch (e) {
+			console.error(`Mail rule action "${action.type}" failed for ${mailboxId}:`, (e as Error).message);
+		}
+	}
+
+	if (hideFromAutomation) {
+		console.log(`Mail rule moved ${messageId} to Spam/Trash for ${mailboxId}; skipping automation.`);
+		return;
+	}
+
 	// Per-mailbox opt-out (#11): skip the agent entirely when auto-draft is off.
-	const mailboxSettings = await readMailboxSettings(env.BUCKET, mailboxId);
 	if (!isAutoDraftEnabled(mailboxSettings)) {
 		console.log(`Auto-draft disabled for ${mailboxId}; skipping agent trigger.`);
 		return;
