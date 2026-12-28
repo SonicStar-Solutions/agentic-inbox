@@ -440,7 +440,7 @@ export async function toolSendReply(
 
 	let sentMessageId = outgoingMessageId;
 	try {
-		const result = await sendEmail(env.EMAIL, {
+		const result = await sendEmail(env, {
 			to: params.to,
 			from: mailboxId,
 			subject: params.subject,
@@ -509,7 +509,7 @@ export async function toolSendEmail(
 
 	let sentMessageId = outgoingMessageId;
 	try {
-		const result = await sendEmail(env.EMAIL, {
+		const result = await sendEmail(env, {
 			to: params.to,
 			from: mailboxId,
 			subject: params.subject,
