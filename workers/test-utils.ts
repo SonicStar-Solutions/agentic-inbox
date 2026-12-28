@@ -50,10 +50,42 @@ export function makeFakeMailboxStub() {
 			return [];
 		},
 		async deleteEmail(id: string) {
+			calls.push("deleteEmail");
 			const i = rows.findIndex((r) => r.email.id === id);
 			if (i < 0) return null;
 			const [row] = rows.splice(i, 1);
 			return row.attachments;
+		},
+		upsertDraftCalls: [] as Record<string, any>[],
+		/** Force the return value of upsertDraft in a test ("created", "updated", null). */
+		upsertDraftResult: undefined as "created" | "updated" | null | undefined,
+		upsertDraftError: null as Error | null,
+		async upsertDraft(email: Record<string, any>) {
+			calls.push("upsertDraft");
+			stub.upsertDraftCalls.push(email);
+			if (stub.upsertDraftError) throw stub.upsertDraftError;
+			if (stub.upsertDraftResult !== undefined) return stub.upsertDraftResult;
+			const i = rows.findIndex((r) => r.email.id === email.id);
+			if (i >= 0) {
+				const old = rows[i].email;
+				if (rows[i].folder !== "draft") return null;
+				rows[i].email = {
+					...old,
+					...email,
+					in_reply_to: email.in_reply_to ?? old.in_reply_to ?? null,
+					thread_id: email.thread_id ?? old.thread_id ?? null,
+				};
+				return "updated";
+			}
+			rows.push({
+				folder: "draft",
+				email: {
+					...email,
+					thread_id: email.thread_id ?? email.in_reply_to ?? email.id,
+				},
+				attachments: [],
+			});
+			return "created";
 		},
 		async hasMessageId(id: string) {
 			return rows.some((r) => r.email.message_id === id);

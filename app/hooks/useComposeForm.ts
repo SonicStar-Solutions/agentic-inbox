@@ -187,6 +187,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	const [isSavingDraft, setIsSavingDraft] = useState(false);
 	const [isSending, setIsSending] = useState(false);
 	const lastInitializedOptionsRef = useRef<typeof composeOptions | null>(null);
+	// The draft row's id once it exists on the server. A brand-new compose has none until the
+	// first save returns one; remembering it here makes every later save an in-place PUT.
+	const [savedDraftId, setSavedDraftId] = useState<string | undefined>(composeOptions.draftEmail?.id);
 	const isDraftEdit = !!composeOptions.draftEmail;
 
 	const formTitle = useMemo(() => {
@@ -226,12 +229,13 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		setShowCcBcc(initialFields.showCcBcc);
 		setSubject(initialFields.subject);
 		setBody(initialFields.body);
+		setSavedDraftId(composeOptions.draftEmail?.id);
 	}, [composeOptions, currentMailbox?.email, sigBlock]);
 
 	const handleSaveDraft = async () => {
 		if (!mailboxId || isSending) return; setIsSavingDraft(true); setError(null);
 		try {
-			await saveDraftMutation.mutateAsync({ mailboxId, draft: {
+			const saved = await saveDraftMutation.mutateAsync({ mailboxId, draft: {
 				to,
 				cc: cc || undefined,
 				bcc: bcc || undefined,
@@ -239,8 +243,13 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 				body,
 				in_reply_to: composeOptions.originalEmail?.id || composeOptions.draftEmail?.in_reply_to || undefined,
 				thread_id: composeOptions.originalEmail?.thread_id || composeOptions.draftEmail?.thread_id || undefined,
-				draft_id: composeOptions.draftEmail?.id || undefined,
+				draft_id: savedDraftId,
 			} });
+			// The first save of a new compose returns its server id; keep it so later saves PUT
+			// to the same draft instead of POSTing duplicates.
+			if (!savedDraftId && saved && typeof saved === "object" && "id" in saved) {
+				setSavedDraftId((saved as { id: string }).id);
+			}
 			toastManager.add({ title: "Draft saved!" });
 		}
 		catch (err: unknown) {
@@ -269,7 +278,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			html: body,
 			text: htmlToPlainText(body),
 		};
-		const draftId = composeOptions.draftEmail?.id; const mode = composeOptions.mode; const originalId = composeOptions.originalEmail?.id || composeOptions.draftEmail?.in_reply_to;
+		const draftId = savedDraftId; const mode = composeOptions.mode; const originalId = composeOptions.originalEmail?.id || composeOptions.draftEmail?.in_reply_to;
 		// Undo send (#89): hold the message for a few seconds. The composer closes at
 		// once; Undo (or a failed send) reopens it with everything the user typed.
 		const restore = (restoreError?: string) => {
@@ -327,7 +336,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 				mailboxId,
 				request: { kind: isReply ? "reply" : "compose", ...(isReply ? { originalEmailId: originalId } : {}), send_at: when.toISOString(), email },
 			});
-			const draftId = composeOptions.draftEmail?.id;
+			const draftId = savedDraftId;
 			if (draftId) deleteEmailMutation.mutate({ mailboxId, id: draftId });
 			toastManager.add({ title: `Scheduled for ${when.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` });
 			onClose();

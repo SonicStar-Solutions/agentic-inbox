@@ -1505,4 +1505,67 @@ export class MailboxDO extends DurableObject<Env> {
 			this.db.insert(schema.attachments).values(attachments).run();
 		}
 	}
+
+	/**
+	 * Create or replace a draft in one transaction. Updating keeps the draft's
+	 * id and, when the caller does not supply new ones, its thread fields.
+	 * Returns null when the id belongs to an email outside the Drafts folder.
+	 */
+	async upsertDraft(
+		email: EmailData,
+		options: { silent?: boolean } = {},
+	): Promise<"created" | "updated" | null> {
+		const result = this.ctx.storage.transactionSync(() => {
+			const existing = this.db
+				.select({
+					folder_id: schema.emails.folder_id,
+					in_reply_to: schema.emails.in_reply_to,
+					email_references: schema.emails.email_references,
+					thread_id: schema.emails.thread_id,
+					message_id: schema.emails.message_id,
+					raw_headers: schema.emails.raw_headers,
+				})
+				.from(schema.emails)
+				.where(eq(schema.emails.id, email.id))
+				.get();
+
+			if (existing && existing.folder_id !== Folders.DRAFT) return null;
+
+			const values = {
+				id: email.id,
+				folder_id: Folders.DRAFT,
+				subject: email.subject,
+				sender: email.sender,
+				sender_name: null,
+				reply_to: null,
+				recipient: email.recipient,
+				cc: email.cc ?? null,
+				bcc: email.bcc ?? null,
+				date: email.date,
+				read: 0,
+				starred: 0,
+				body: email.body,
+				in_reply_to: email.in_reply_to ?? existing?.in_reply_to ?? null,
+				email_references: email.email_references ?? existing?.email_references ?? null,
+				thread_id: email.thread_id ?? existing?.thread_id ?? email.in_reply_to ?? email.id,
+				message_id: email.message_id ?? existing?.message_id ?? null,
+				raw_headers: email.raw_headers ?? existing?.raw_headers ?? null,
+			};
+
+			if (existing) {
+				this.db
+					.update(schema.emails)
+					.set(values)
+					.where(eq(schema.emails.id, email.id))
+					.run();
+				return "updated" as const;
+			}
+
+			this.db.insert(schema.emails).values(values).run();
+			return "created" as const;
+		});
+
+		if (result !== null && !options.silent) this.#notify("emails");
+		return result;
+	}
 }

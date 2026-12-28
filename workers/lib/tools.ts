@@ -295,35 +295,33 @@ export async function toolUpdateDraft(
 		return { error: "Draft not found" };
 	}
 
-	// Verify the body BEFORE deleting the old draft to prevent data loss
-	const newDraftId = crypto.randomUUID();
+	// Verify the body BEFORE changing the old draft to prevent data loss.
 	const rawBody = params.bodyHtml ?? oldDraft.body ?? "";
 	const verifiedBody = await verifyDraft(env.AI, rawBody, resolveModel(env, "draftVerifier"));
 
 	if (!verifiedBody) {
-		return { error: "Draft verification failed — keeping existing draft unchanged. Please try again." };
+		return { error: "Draft verification failed - keeping existing draft unchanged. Please try again." };
 	}
 
-	await stub.deleteEmail(params.draftId);
-	await stub.createEmail(
-		Folders.DRAFT,
-		{
-			id: newDraftId,
-			subject: params.subject ?? oldDraft.subject,
-			sender: mailboxId.toLowerCase(),
-			recipient: (params.to ?? oldDraft.recipient).toLowerCase(),
-			date: new Date().toISOString(),
-			body: verifiedBody,
-			in_reply_to: oldDraft.in_reply_to || null,
-			email_references: oldDraft.email_references || null,
-			thread_id: oldDraft.thread_id || newDraftId,
-		},
-		[],
-	);
+	// Atomic in-place update: same draft id/thread identity, never delete-then-create.
+	const result = await stub.upsertDraft({
+		id: params.draftId,
+		subject: params.subject ?? oldDraft.subject,
+		sender: mailboxId.toLowerCase(),
+		recipient: (params.to ?? oldDraft.recipient).toLowerCase(),
+		date: new Date().toISOString(),
+		body: verifiedBody,
+		in_reply_to: oldDraft.in_reply_to || null,
+		email_references: oldDraft.email_references || null,
+		thread_id: oldDraft.thread_id || params.draftId,
+	});
+	if (result === null) {
+		return { error: "That message is not a draft" };
+	}
 
 	return {
 		status: "draft_updated",
-		newDraftId,
+		newDraftId: params.draftId,
 		oldDraftId: params.draftId,
 		message: "Draft updated in Drafts folder.",
 	};
