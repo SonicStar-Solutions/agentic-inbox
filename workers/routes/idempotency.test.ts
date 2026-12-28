@@ -83,6 +83,24 @@ describe("Idempotency-Key on send endpoints", () => {
 		expect(sent).toHaveLength(1);
 	});
 
+	it("does not release the claim when storing the completed result fails, so a retry cannot deliver twice", async () => {
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		const { env, sent } = makeFakeEnv();
+		env.MAILBOX.get("alice@example.com").completeIdempotencyKey = async () => {
+			throw new Error("storage down");
+		};
+
+		const first = await send(env);
+		expect(first.status).toBe(202);
+		expect(sent).toHaveLength(1);
+
+		const retry = await send(env);
+		expect(retry.status).toBe(409);
+		expect(await retry.json()).toMatchObject({ error: expect.stringContaining("in progress") });
+		expect(sent).toHaveLength(1);
+		expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining("Failed to store idempotency result"), "storage down");
+	});
+
 	it("releases the key after a failed attempt so the client can retry", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		let attempts = 0;

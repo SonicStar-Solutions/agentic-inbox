@@ -55,17 +55,27 @@ export async function withIdempotency(c: Context<any>, handler: () => Promise<Re
 		});
 	}
 
+	let response: Response;
 	try {
-		const response = await handler();
-		if (response.ok) {
-			const text = await response.clone().text();
-			await stub.completeIdempotencyKey(key, response.status, text);
-		} else {
-			await stub.releaseIdempotencyKey(key).catch(() => {});
-		}
-		return response;
+		response = await handler();
 	} catch (e) {
 		await stub.releaseIdempotencyKey(key).catch(() => {});
 		throw e;
 	}
+
+	if (!response.ok) {
+		await stub.releaseIdempotencyKey(key).catch(() => {});
+		return response;
+	}
+
+	// The handler has already run (and may have delivered the mail). If saving its result
+	// fails, keep the claim pending instead of releasing it: a retry then gets 409
+	// "in progress" rather than delivering a second time. The 24h TTL clears it.
+	try {
+		const text = await response.clone().text();
+		await stub.completeIdempotencyKey(key, response.status, text);
+	} catch (e) {
+		console.error("Failed to store idempotency result:", (e as Error)?.message || e);
+	}
+	return response;
 }
