@@ -132,7 +132,7 @@ export function makeFakeMailboxStub() {
 			});
 			return "created";
 		},
-		idempotencyKeys: new Map<string, { hash: string; status: number | null; body: string | null; createdAt: number }>(),
+		idempotencyKeys: new Map<string, { hash: string; token: string; status: number | null; body: string | null; createdAt: number }>(),
 		async claimIdempotencyKey(key: string, requestHash: string) {
 			const existing = stub.idempotencyKeys.get(key);
 			if (existing && Date.now() - existing.createdAt < 24 * 60 * 60 * 1000) {
@@ -140,19 +140,20 @@ export function makeFakeMailboxStub() {
 				if (existing.status === null) return { state: "in-progress" };
 				return { state: "replay", status: existing.status, body: existing.body ?? "" };
 			}
-			stub.idempotencyKeys.set(key, { hash: requestHash, status: null, body: null, createdAt: Date.now() });
-			return { state: "new" };
+			const token = crypto.randomUUID();
+			stub.idempotencyKeys.set(key, { hash: requestHash, token, status: null, body: null, createdAt: Date.now() });
+			return { state: "new", token };
 		},
-		async completeIdempotencyKey(key: string, requestHash: string, status: number, body: string) {
+		async completeIdempotencyKey(key: string, claimToken: string, status: number, body: string) {
 			const row = stub.idempotencyKeys.get(key);
-			if (row && row.hash === requestHash) {
+			if (row && row.token === claimToken) {
 				row.status = status;
 				row.body = body;
 			}
 		},
-		async releaseIdempotencyKey(key: string, requestHash: string) {
+		async releaseIdempotencyKey(key: string, claimToken: string) {
 			const row = stub.idempotencyKeys.get(key);
-			if (row && row.hash === requestHash && row.status === null) stub.idempotencyKeys.delete(key);
+			if (row && row.token === claimToken && row.status === null) stub.idempotencyKeys.delete(key);
 		},
 		async hasMessageId(id: string) {
 			return rows.some((r) => r.email.message_id === id);

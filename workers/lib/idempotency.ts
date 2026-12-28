@@ -9,7 +9,8 @@ export const MAX_IDEMPOTENCY_KEY_LENGTH = 255;
 export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type IdempotencyClaim =
-	| { state: "new" }
+	/** [token] identifies this exact claim (generation), even if the key is later recycled. */
+	| { state: "new"; token: string }
 	| { state: "in-progress" }
 	| { state: "conflict" }
 	| { state: "replay"; status: number; body: string };
@@ -55,17 +56,19 @@ export async function withIdempotency(c: Context<any>, handler: () => Promise<Re
 		});
 	}
 
+	// Everything below is scoped to this claim's token: after the 24h TTL the same key (even
+	// with an identical payload/hash) can be reclaimed, and an old request must not touch it.
+	const claimToken = claim.token;
 	let response: Response;
 	try {
 		response = await handler();
 	} catch (e) {
-		// Release only our own claim: after the 24h TTL the same key could belong to a newer request.
-		await stub.releaseIdempotencyKey(key, requestHash).catch(() => {});
+		await stub.releaseIdempotencyKey(key, claimToken).catch(() => {});
 		throw e;
 	}
 
 	if (!response.ok) {
-		await stub.releaseIdempotencyKey(key, requestHash).catch(() => {});
+		await stub.releaseIdempotencyKey(key, claimToken).catch(() => {});
 		return response;
 	}
 
@@ -74,7 +77,7 @@ export async function withIdempotency(c: Context<any>, handler: () => Promise<Re
 	// "in progress" rather than delivering a second time. The 24h TTL clears it.
 	try {
 		const text = await response.clone().text();
-		await stub.completeIdempotencyKey(key, requestHash, response.status, text);
+		await stub.completeIdempotencyKey(key, claimToken, response.status, text);
 	} catch (e) {
 		console.error("Failed to store idempotency result:", (e as Error)?.message || e);
 	}
