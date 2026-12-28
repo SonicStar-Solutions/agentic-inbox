@@ -3,6 +3,15 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import type { AppFeatures } from "shared/features";
+
+export interface Config {
+	domains: string[];
+	emailAddresses: string[];
+	features: AppFeatures;
+	version: string;
+}
+
 export interface SignatureSettings {
 	enabled: boolean;
 	text: string;
