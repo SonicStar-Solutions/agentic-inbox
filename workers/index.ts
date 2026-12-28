@@ -19,7 +19,9 @@ import {
 	senderNameOf,
 	textToHtml,
 } from "./lib/email-helpers";
-import { SendEmailRequestSchema } from "./lib/schemas";
+import { ComposeRewriteSchema, SendEmailRequestSchema } from "./lib/schemas";
+import { rewriteDraft } from "./lib/ai";
+import { resolveModel } from "./lib/models";
 import { parseJsonBody } from "./lib/http";
 import { BulkRequestSchema } from "./lib/bulk";
 import { LabelInputSchema, LabelUpdateSchema } from "./lib/labels";
@@ -426,6 +428,28 @@ app.post("/api/v1/mailboxes/:mailboxId/threads/:threadId/read", async (c: AppCon
 
 app.post("/api/v1/mailboxes/:mailboxId/emails/:id/reply", handleReplyEmail);
 app.post("/api/v1/mailboxes/:mailboxId/emails/:id/forward", handleForwardEmail);
+
+// -- AI compose rewrite ----------------------------------------------
+
+app.post("/api/v1/mailboxes/:mailboxId/ai/compose-rewrite", async (c: AppContext) => {
+	if (!isAgentEnabled(c.env)) {
+		return c.json({ error: "AI features are not enabled on this worker" }, 404);
+	}
+	const parsed = await parseJsonBody(c, ComposeRewriteSchema);
+	if (!parsed.ok) return parsed.response;
+	try {
+		const rewritten = await rewriteDraft(
+			c.env.AI,
+			parsed.data.text,
+			parsed.data.tone,
+			resolveModel(c.env, "composeRewrite"),
+		);
+		return c.json({ rewritten });
+	} catch (e) {
+		console.error("AI compose rewrite failed:", (e as Error).message);
+		return c.json({ error: "AI rewrite failed. Please try again." }, 502);
+	}
+});
 
 // -- Import from another provider (IMAP) -----------------------------
 

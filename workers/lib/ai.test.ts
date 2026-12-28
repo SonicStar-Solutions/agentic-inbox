@@ -3,7 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isPromptInjection } from "./ai";
+import { isPromptInjection, rewriteDraft } from "./ai";
 import { MODEL_DEFAULTS } from "./models";
 
 const fakeAi = (impl: (model: string, input: any) => unknown) =>
@@ -47,5 +47,34 @@ describe("isPromptInjection (#30, #41)", () => {
 		const ai = fakeAi(() => ({ response: "YES" }));
 		expect(await isPromptInjection(ai, "hi")).toBe(false);
 		expect(ai.run).not.toHaveBeenCalled();
+	});
+});
+
+describe("rewriteDraft", () => {
+	it("uses the compose rewrite model by default and returns trimmed text", async () => {
+		const ai = fakeAi(() => ({ response: "  Please find the invoice attached.  " }));
+		expect(await rewriteDraft(ai, "pls find invoice attached", "fix")).toBe("Please find the invoice attached.");
+		expect(ai.run.mock.calls[0][0]).toBe(MODEL_DEFAULTS.composeRewrite);
+		expect(ai.run.mock.calls[0][1].messages[1].content).toBe("pls find invoice attached");
+	});
+
+	it("sends the instruction for the chosen tone", async () => {
+		const ai = fakeAi(() => ({ response: "ok" }));
+		await rewriteDraft(ai, "hi", "formal");
+		expect(ai.run.mock.calls[0][1].messages[0].content).toContain("formal");
+	});
+
+	it("uses an explicit model override and both response shapes", async () => {
+		const ai = fakeAi(() => ({ choices: [{ message: { content: "Shorter." } }] }));
+		expect(await rewriteDraft(ai, "hello there friend", "concise", "@cf/example/custom")).toBe("Shorter.");
+		expect(ai.run.mock.calls[0][0]).toBe("@cf/example/custom");
+	});
+
+	it("throws when the model returns nothing usable or the call fails", async () => {
+		await expect(rewriteDraft(fakeAi(() => ({})), "hello", "fix")).rejects.toThrow("empty rewrite");
+		await expect(rewriteDraft(fakeAi(() => ({ response: "   " })), "hello", "fix")).rejects.toThrow("empty rewrite");
+		await expect(
+			rewriteDraft(fakeAi(() => { throw new Error("model down"); }), "hello", "fix"),
+		).rejects.toThrow("model down");
 	});
 });

@@ -53,6 +53,7 @@ https://github.com/cloudflare/agentic-inbox/issues/4#issuecomment-4269118513
 - **Per-mailbox isolation** — Each mailbox runs in its own Durable Object with SQLite storage and R2 for attachments
 - **Built-in AI agent** — Side panel with 9 email tools for reading, searching, drafting, and sending
 - **Auto-draft on new email** — Agent automatically reads inbound emails and generates draft replies, always requiring explicit confirmation before sending
+- **AI compose rewrite** — Rewrite a draft in the composer (fix grammar, more formal, make concise, expand); the app shows the change with an Undo action and keeps signatures and quoted replies untouched
 - **Everyday client features** — Labels, bulk actions, keyboard shortcuts (press ?), dark mode, undo send, send later (a Scheduled page), recipient autocomplete, aliases with a From picker, full-text search grouped by conversation, folder rename/delete, remote images blocked by default, quoted-text folding, link warnings, PDF preview, and live updates
 - **Configurable and persistent** — Custom system prompts per mailbox, persistent chat history, streaming markdown responses, and tool call visibility
 
@@ -165,6 +166,7 @@ Models are defined in `workers/lib/models.ts`. Override any of them with a Worke
 | Auto-draft | `AI_MODEL_AUTO_DRAFT` | `@cf/moonshotai/kimi-k2.5` |
 | Prompt-injection scanner | `AI_MODEL_INJECTION_SCANNER` | `@cf/zai-org/glm-4.7-flash` |
 | Draft verifier | `AI_MODEL_DRAFT_VERIFIER` | `@cf/meta/llama-4-scout-17b-16e-instruct` |
+| Compose rewrite | `AI_MODEL_COMPOSE_REWRITE` | `@cf/zai-org/glm-4.7-flash` |
 
 Workers AI periodically deprecates models; check the [catalog](https://developers.cloudflare.com/workers-ai/models/) and override the variable if one is retired. If the injection scanner model errors or returns no verdict, auto-draft is skipped (fail closed).
 

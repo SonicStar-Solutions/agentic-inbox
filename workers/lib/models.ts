@@ -21,6 +21,8 @@ export const MODEL_DEFAULTS = {
 	injectionScanner: "@cf/zai-org/glm-4.7-flash",
 	/** Draft verifier that strips agent artifacts from drafts. */
 	draftVerifier: "@cf/meta/llama-4-scout-17b-16e-instruct",
+	/** Composer AI rewrite ("formal", "concise", "expand", "fix"). */
+	composeRewrite: "@cf/zai-org/glm-4.7-flash",
 } as const;
 
 export type ModelRole = keyof typeof MODEL_DEFAULTS;
@@ -31,6 +33,7 @@ export const MODEL_ENV_VARS: Record<ModelRole, string> = {
 	autoDraft: "AI_MODEL_AUTO_DRAFT",
 	injectionScanner: "AI_MODEL_INJECTION_SCANNER",
 	draftVerifier: "AI_MODEL_DRAFT_VERIFIER",
+	composeRewrite: "AI_MODEL_COMPOSE_REWRITE",
 };
 
 /** Resolve the model for a role: a non-empty env override, else the default. */
