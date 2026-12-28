@@ -49,6 +49,46 @@ export function makeFakeMailboxStub() {
 		async getFolders() {
 			return [];
 		},
+		snoozed: new Map<string, string>(),
+		async snoozeEmail(emailId: string, untilIso: string) {
+			const row = rows.find((r) => r.email.id === emailId);
+			if (!row) return false;
+			stub.snoozed.set(emailId, untilIso);
+			row.folder = "snoozed";
+			row.email.read = true;
+			return true;
+		},
+		async snoozeThread(threadId: string, untilIso: string) {
+			const targets = rows.filter((r) => r.email.thread_id === threadId && r.folder !== "snoozed");
+			for (const row of targets) {
+				stub.snoozed.set(row.email.id, untilIso);
+				row.folder = "snoozed";
+				row.email.read = true;
+			}
+			return targets.length;
+		},
+		async unsnoozeEmail(emailId: string) {
+			if (!stub.snoozed.has(emailId)) return false;
+			stub.snoozed.delete(emailId);
+			const row = rows.find((r) => r.email.id === emailId);
+			if (row) {
+				row.folder = "inbox";
+				row.email.read = false;
+			}
+			return true;
+		},
+		async listSnoozed() {
+			return [...stub.snoozed.entries()].map(([email_id, snooze_until]) => {
+				const row = rows.find((r) => r.email.id === email_id);
+				return {
+					email_id,
+					thread_id: row?.email.thread_id ?? null,
+					subject: row?.email.subject ?? null,
+					sender: row?.email.sender ?? null,
+					snooze_until,
+				};
+			});
+		},
 		async deleteEmail(id: string) {
 			const i = rows.findIndex((r) => r.email.id === id);
 			if (i < 0) return null;

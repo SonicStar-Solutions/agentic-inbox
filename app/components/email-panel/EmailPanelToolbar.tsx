@@ -9,6 +9,7 @@ import {
 	ArrowBendUpRightIcon,
 	ArrowLeftIcon,
 	ChatCircleIcon,
+	ClockIcon,
 	CodeIcon,
 	EnvelopeOpenIcon,
 	EnvelopeSimpleIcon,
@@ -39,6 +40,8 @@ interface EmailPanelToolbarProps {
 	onMove: (folderId: string) => void;
 	onViewSource: () => void;
 	onDelete: () => void;
+	/** Present for received mail (not drafts). */
+	onSnooze?: (until: Date) => void;
 }
 
 export default function EmailPanelToolbar({
@@ -58,6 +61,7 @@ export default function EmailPanelToolbar({
 	onMove,
 	onViewSource,
 	onDelete,
+	onSnooze,
 }: EmailPanelToolbarProps) {
 	return (
 		<div className="flex items-center gap-1 px-3 py-2 border-b border-kumo-line shrink-0 md:px-4">
@@ -157,6 +161,7 @@ export default function EmailPanelToolbar({
 			</Tooltip>
 
 			<MoveToFolderMenu folders={moveToFolders} onMove={onMove} />
+			{onSnooze && <SnoozeMenu onSnooze={onSnooze} />}
 
 			<div className="ml-auto flex items-center gap-0.5">
 				<Tooltip content="View source" side="bottom" asChild>
@@ -191,6 +196,69 @@ export default function EmailPanelToolbar({
 					/>
 				</Tooltip>
 			</div>
+		</div>
+	);
+}
+
+function snoozePresets(): { label: string; date: Date }[] {
+	const at = (daysFromNow: number, hour: number) => {
+		const d = new Date();
+		d.setDate(d.getDate() + daysFromNow);
+		d.setHours(hour, 0, 0, 0);
+		return d;
+	};
+	const laterToday = new Date(Date.now() + 3 * 60 * 60 * 1000);
+	return [
+		{ label: "Later today", date: laterToday },
+		{ label: "Tomorrow", date: at(1, 9) },
+		{ label: "Next week", date: at(7, 9) },
+	];
+}
+
+function SnoozeMenu({ onSnooze }: { onSnooze: (until: Date) => void }) {
+	const [open, setOpen] = useState(false);
+	const ref = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		if (!open) return;
+		const handler = (e: MouseEvent) => {
+			if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+		};
+		document.addEventListener("mousedown", handler);
+		return () => document.removeEventListener("mousedown", handler);
+	}, [open]);
+
+	return (
+		<div ref={ref} className="relative">
+			<Tooltip content="Snooze" side="bottom" asChild>
+				<Button
+					variant="ghost"
+					shape="square"
+					size="sm"
+					icon={<ClockIcon size={18} />}
+					onClick={() => setOpen((o) => !o)}
+					aria-label="Snooze"
+				/>
+			</Tooltip>
+			{open && (
+				<div className="absolute top-full left-0 z-50 mt-1 min-w-[170px] rounded-lg border border-kumo-line bg-kumo-elevated shadow-lg py-1">
+					<div className="px-3 py-1.5 text-xs font-medium text-kumo-subtle">Snooze until</div>
+					<div className="h-px bg-kumo-line my-1" />
+					{snoozePresets().map((preset) => (
+						<button
+							key={preset.label}
+							type="button"
+							className="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left text-sm text-kumo-default hover:bg-kumo-overlay transition-colors"
+							onClick={() => { onSnooze(preset.date); setOpen(false); }}
+						>
+							<span>{preset.label}</span>
+							<span className="text-xs text-kumo-subtle">
+								{preset.date.toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })}
+							</span>
+						</button>
+					))}
+				</div>
+			)}
 		</div>
 	);
 }

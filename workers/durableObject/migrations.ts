@@ -220,4 +220,19 @@ export const mailboxMigrations: Migration[] = [
 			ALTER TABLE emails ADD COLUMN reply_to TEXT;
 		`),
 	},
+	{
+		// Snoozed mail waits in a hidden system folder; the DO alarm returns it to Inbox unread.
+		// Idempotent statements only, so no transaction wrapper.
+		name: "13_snoozed_emails",
+		sql: `
+			INSERT OR IGNORE INTO folders (id, name, is_deletable) VALUES ('snoozed', 'Snoozed', 0);
+			CREATE TABLE IF NOT EXISTS snoozed_emails (
+				email_id TEXT PRIMARY KEY,
+				original_folder_id TEXT NOT NULL,
+				snooze_until TEXT NOT NULL,
+				created_at TEXT NOT NULL
+			);
+			CREATE INDEX IF NOT EXISTS idx_snoozed_until ON snoozed_emails(snooze_until);
+		`,
+	},
 ];

@@ -29,6 +29,7 @@ import { isAllowedDomain, parseDomains } from "./lib/domains";
 import { isAutoDraftEnabled, readMailboxSettings, validateAgentSettings } from "./lib/mailbox-settings";
 import { resolveReceivedDate } from "./lib/received-date";
 import { logRateLimitHit } from "./lib/rate-limit";
+import { validateSnoozeUntil } from "./lib/snooze";
 import { readDomainSettings, resolveRetentionDays, validateRetentionDays } from "./lib/retention";
 import { findOverlongSearchTerm, MAX_SEARCH_TERM_LENGTH } from "./lib/search";
 import { handleReplyEmail, handleForwardEmail } from "./routes/reply-forward";
@@ -420,6 +421,43 @@ app.get("/api/v1/mailboxes/:mailboxId/threads/:threadId", async (c: AppContext) 
 app.post("/api/v1/mailboxes/:mailboxId/threads/:threadId/read", async (c: AppContext) => {
 	await c.var.mailboxStub.markThreadRead(c.req.param("threadId")!);
 	return c.json({ status: "marked_read" });
+});
+
+// -- Snooze ---------------------------------------------------------
+
+const SnoozeBody = z.object({ until: z.string().min(1) });
+
+app.post("/api/v1/mailboxes/:mailboxId/emails/:id/snooze", async (c: AppContext) => {
+	const parsed = await parseJsonBody(c, SnoozeBody);
+	if (!parsed.ok) return parsed.response;
+	const when = validateSnoozeUntil(parsed.data.until);
+	if (!when.ok) return c.json({ error: when.error }, 400);
+	const id = c.req.param("id")!;
+	const ok = await (c.var.mailboxStub as any).snoozeEmail(id, when.iso);
+	return ok
+		? c.json({ status: "snoozed", email_id: id, snooze_until: when.iso })
+		: c.json({ error: "Email not found" }, 404);
+});
+
+app.post("/api/v1/mailboxes/:mailboxId/threads/:threadId/snooze", async (c: AppContext) => {
+	const parsed = await parseJsonBody(c, SnoozeBody);
+	if (!parsed.ok) return parsed.response;
+	const when = validateSnoozeUntil(parsed.data.until);
+	if (!when.ok) return c.json({ error: when.error }, 400);
+	const threadId = c.req.param("threadId")!;
+	const count = await (c.var.mailboxStub as any).snoozeThread(threadId, when.iso);
+	return count > 0
+		? c.json({ status: "snoozed", thread_id: threadId, count, snooze_until: when.iso })
+		: c.json({ error: "Thread not found" }, 404);
+});
+
+app.get("/api/v1/mailboxes/:mailboxId/snoozed", async (c: AppContext) => {
+	return c.json({ snoozed: await (c.var.mailboxStub as any).listSnoozed() });
+});
+
+app.delete("/api/v1/mailboxes/:mailboxId/snoozed/:emailId", async (c: AppContext) => {
+	const ok = await (c.var.mailboxStub as any).unsnoozeEmail(c.req.param("emailId")!);
+	return ok ? c.body(null, 204) : c.json({ error: "Not found" }, 404);
 });
 
 // -- Reply / Forward ------------------------------------------------

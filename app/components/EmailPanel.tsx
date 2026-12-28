@@ -141,6 +141,19 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	};
 
 	const hasThread = allMessages.length > 1;
+	const handleSnooze = async (until: Date) => {
+		if (!mailboxId) return;
+		try {
+			await api.snoozeEmail(mailboxId, email.id, until.toISOString());
+			toastManager.add({ title: `Snoozed until ${until.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` });
+			closePanel();
+		} catch (err) {
+			toastManager.add({
+				title: err instanceof Error && err.message ? err.message : "Could not snooze this email.",
+				variant: "error",
+			});
+		}
+	};
 
 	return (
 		<div className="flex flex-col h-full">
@@ -176,6 +189,7 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 				onMove={handleMove}
 				onViewSource={() => setSourceViewEmail(email)}
 				onDelete={handleDelete}
+				onSnooze={isDraftFolder ? undefined : handleSnooze}
 			/>
 
 			<EmailPanelHeader

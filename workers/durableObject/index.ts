@@ -22,6 +22,7 @@ import type { EmailFull } from "../lib/schemas";
 import { attachLabels, labelIdFromName, MAX_LABELS, type Label, type LabelColor, type LabelWithCount } from "../lib/labels";
 import { buildBulkWhere, type BulkRequest } from "../lib/bulk";
 import { buildContacts, type Contact, type ContactSource } from "../lib/contacts";
+import { SNOOZE_FOLDER, type SnoozeSummary } from "../lib/snooze";
 
 /**
  * SQL expression to normalize email subjects by stripping common
@@ -714,7 +715,8 @@ export class MailboxDO extends DurableObject<Env> {
 			.leftJoin(schema.emails, eq(schema.emails.folder_id, schema.folders.id))
 			.groupBy(schema.folders.id, schema.folders.name)
 			.all();
-		return result;
+		// The snooze holding folder is an implementation detail; it is never listed as a folder.
+		return result.filter((folder) => folder.id !== SNOOZE_FOLDER);
 	}
 
 	async createFolder(id: string, name: string, is_deletable: number = 1) {
@@ -808,7 +810,7 @@ export class MailboxDO extends DurableObject<Env> {
 	): { conditions: string[]; params: (string | number)[] } {
 		const { query, folder, from, to, subject, date_start, date_end, is_read, is_starred, has_attachment } = options;
 		const prefix = tableAlias ? `${tableAlias}.` : "";
-		const conditions: string[] = [];
+		const conditions: string[] = [`${prefix}folder_id != '${SNOOZE_FOLDER}'`];
 		const params: (string | number)[] = [];
 		let paramIdx = 0;
 
@@ -1046,19 +1048,116 @@ export class MailboxDO extends DurableObject<Env> {
 	}
 
 	async alarm(): Promise<void> {
+		await this.#restoreDueSnoozes();
 		await this.#sendDueScheduled();
 		await this.#armAlarm();
 	}
 
 	async #armAlarm(): Promise<void> {
-		const next = [
-			...this.ctx.storage.sql.exec(`SELECT MIN(send_at) AS next FROM scheduled_emails WHERE status = 'pending'`),
-		][0] as { next: string | null } | undefined;
-		if (next?.next) {
-			await this.ctx.storage.setAlarm(Math.max(new Date(next.next).getTime(), Date.now() + 1000));
+		const sql = this.ctx.storage.sql;
+		const nextScheduled = [...sql.exec(`SELECT MIN(send_at) AS next FROM scheduled_emails WHERE status = 'pending'`)][0] as
+			| { next: string | null }
+			| undefined;
+		const nextSnooze = [...sql.exec(`SELECT MIN(snooze_until) AS next FROM snoozed_emails`)][0] as
+			| { next: string | null }
+			| undefined;
+		const times = [nextScheduled?.next, nextSnooze?.next]
+			.filter((t): t is string => !!t)
+			.map((t) => new Date(t).getTime())
+			.filter((n) => !Number.isNaN(n));
+		if (times.length > 0) {
+			await this.ctx.storage.setAlarm(Math.max(Math.min(...times), Date.now() + 1000));
 		} else {
 			await this.ctx.storage.deleteAlarm();
 		}
+	}
+
+	// ── Snooze ──────────────────────────────────────────────────────
+
+	/** Move one email into the hidden snooze folder; the alarm brings it back unread. */
+	async snoozeEmail(emailId: string, untilIso: string, options: { silent?: boolean } = {}): Promise<boolean> {
+		const sql = this.ctx.storage.sql;
+		const row = [...sql.exec(`SELECT id FROM emails WHERE id = ?`, emailId)][0];
+		if (!row) return false;
+		sql.exec(
+			`INSERT INTO snoozed_emails (email_id, original_folder_id, snooze_until, created_at)
+			 SELECT id, folder_id, ?, ? FROM emails WHERE id = ?
+			 ON CONFLICT(email_id) DO UPDATE SET snooze_until = excluded.snooze_until`,
+			untilIso,
+			new Date().toISOString(),
+			emailId,
+		);
+		sql.exec(`UPDATE emails SET folder_id = ?, read = 1 WHERE id = ?`, SNOOZE_FOLDER, emailId);
+		if (!options.silent) {
+			this.#notify("emails");
+			await this.#armAlarm();
+		}
+		return true;
+	}
+
+	/** Snooze every message of a thread. Returns how many were snoozed (0 = thread not found). */
+	async snoozeThread(threadId: string, untilIso: string): Promise<number> {
+		const sql = this.ctx.storage.sql;
+		const ids = [...sql.exec(`SELECT id FROM emails WHERE thread_id = ?`, threadId)].map((r: any) => String(r.id));
+		if (ids.length === 0) return 0;
+		const now = new Date().toISOString();
+		for (const id of ids) {
+			sql.exec(
+				`INSERT INTO snoozed_emails (email_id, original_folder_id, snooze_until, created_at)
+				 SELECT id, folder_id, ?, ? FROM emails WHERE id = ?
+				 ON CONFLICT(email_id) DO UPDATE SET snooze_until = excluded.snooze_until`,
+				untilIso,
+				now,
+				id,
+			);
+			sql.exec(`UPDATE emails SET folder_id = ?, read = 1 WHERE id = ?`, SNOOZE_FOLDER, id);
+		}
+		this.#notify("emails");
+		await this.#armAlarm();
+		return ids.length;
+	}
+
+	/** Bring a snoozed email back to Inbox unread now. Returns false when it was not snoozed. */
+	async unsnoozeEmail(emailId: string): Promise<boolean> {
+		const sql = this.ctx.storage.sql;
+		const row = [...sql.exec(`SELECT email_id FROM snoozed_emails WHERE email_id = ?`, emailId)][0];
+		if (!row) return false;
+		sql.exec(`UPDATE emails SET folder_id = ?, read = 0 WHERE id = ?`, Folders.INBOX, emailId);
+		sql.exec(`DELETE FROM snoozed_emails WHERE email_id = ?`, emailId);
+		this.#notify("emails");
+		await this.#armAlarm();
+		return true;
+	}
+
+	async listSnoozed(): Promise<SnoozeSummary[]> {
+		const rows = [
+			...this.ctx.storage.sql.exec(
+				`SELECT s.email_id, s.snooze_until, e.thread_id, e.subject, e.sender
+				 FROM snoozed_emails s LEFT JOIN emails e ON e.id = s.email_id
+				 ORDER BY s.snooze_until ASC LIMIT 200`,
+			),
+		] as any[];
+		return rows.map((r) => ({
+			email_id: r.email_id,
+			thread_id: r.thread_id ?? null,
+			subject: r.subject ?? null,
+			sender: r.sender ?? null,
+			snooze_until: r.snooze_until,
+		}));
+	}
+
+	/** Alarm work: return due snoozed emails to Inbox unread. */
+	async #restoreDueSnoozes(): Promise<void> {
+		const sql = this.ctx.storage.sql;
+		const due = [
+			...sql.exec(`SELECT email_id FROM snoozed_emails WHERE snooze_until <= ? ORDER BY snooze_until ASC LIMIT 100`, new Date().toISOString()),
+		] as { email_id: string }[];
+		if (due.length === 0) return;
+		for (const { email_id } of due) {
+			sql.exec(`UPDATE emails SET folder_id = ?, read = 0 WHERE id = ?`, Folders.INBOX, email_id);
+			sql.exec(`DELETE FROM snoozed_emails WHERE email_id = ?`, email_id);
+		}
+		this.#notify("emails");
 	}
 
 	async #sendDueScheduled(): Promise<void> {
