@@ -104,6 +104,44 @@ describe("POST /emails/:id/unsubscribe", () => {
 		expect((await unsubscribe(env)).status).toBe(502);
 	});
 
+	it("blocks a redirect from a public one-click URL to a private address without following it", async () => {
+		const { env } = setup(headers("<https://lists.example.com/u/1>", "List-Unsubscribe=One-Click"));
+		const fetchMock = vi.fn(async () => new Response(null, { status: 307, headers: { location: "http://127.0.0.1/admin" } }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const res = await unsubscribe(env);
+
+		expect(res.status).toBe(400);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].redirect).toBe("manual");
+	});
+
+	it("follows a redirect to another public URL, checking each hop", async () => {
+		const { env } = setup(headers("<https://lists.example.com/u/1>", "List-Unsubscribe=One-Click"));
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(new Response(null, { status: 307, headers: { location: "https://lists.example.com/u/2" } }))
+			.mockResolvedValueOnce(new Response("ok", { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const res = await unsubscribe(env);
+
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ status: "unsubscribed", method: "one-click" });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[0]).toBe("https://lists.example.com/u/2");
+		expect((fetchMock.mock.calls[1] as unknown as [string, RequestInit])[1].body).toBe("List-Unsubscribe=One-Click");
+	});
+
+	it("stops after too many redirects with 502", async () => {
+		const { env } = setup(headers("<https://lists.example.com/u/1>", "List-Unsubscribe=One-Click"));
+		const fetchMock = vi.fn(async () => new Response(null, { status: 307, headers: { location: "https://lists.example.com/loop" } }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		expect((await unsubscribe(env)).status).toBe(502);
+		expect(fetchMock).toHaveBeenCalledTimes(4);
+	});
+
 	it("returns the link for a manual flow when one-click is not advertised", async () => {
 		const { env } = setup(headers("<https://lists.example.com/u/1>"));
 		const fetchMock = vi.fn();

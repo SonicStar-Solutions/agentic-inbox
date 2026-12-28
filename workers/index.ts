@@ -598,18 +598,43 @@ app.post("/api/v1/mailboxes/:mailboxId/emails/:emailId/unsubscribe", async (c: A
 	const mailto = info.urls.find((u) => /^mailto:/i.test(u));
 
 	if (info.oneClick && httpUrl) {
-		if (!isAllowedUnsubscribeUrl(httpUrl)) {
-			return c.json({ error: "The unsubscribe link points to a disallowed address" }, 400);
-		}
+		// Follow redirects by hand so every hop is checked against the same SSRF guard
+		// (fetch's automatic redirects would happily land on a private address).
+		let target = httpUrl;
+		let method: "POST" | "GET" = "POST";
+		let body: string | undefined = "List-Unsubscribe=One-Click";
+		const MAX_REDIRECTS = 3;
 		try {
-			const res = await fetch(httpUrl, {
-				method: "POST",
-				headers: { "Content-Type": "application/x-www-form-urlencoded" },
-				body: "List-Unsubscribe=One-Click",
-				signal: AbortSignal.timeout(10_000),
-			});
-			if (!res.ok) return c.json({ error: `Unsubscribe request failed (HTTP ${res.status})` }, 502);
-			return c.json({ status: "unsubscribed", method: "one-click" });
+			for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+				if (!isAllowedUnsubscribeUrl(target)) {
+					return c.json({ error: "The unsubscribe link points to a disallowed address" }, 400);
+				}
+				const res = await fetch(target, {
+					method,
+					headers: method === "POST" ? { "Content-Type": "application/x-www-form-urlencoded" } : undefined,
+					body,
+					redirect: "manual",
+					signal: AbortSignal.timeout(10_000),
+				});
+				if ([301, 302, 303, 307, 308].includes(res.status)) {
+					if (hop === MAX_REDIRECTS) return c.json({ error: "Too many unsubscribe redirects" }, 502);
+					const location = res.headers.get("location");
+					if (!location) return c.json({ error: "Unsubscribe redirect has no location" }, 502);
+					try {
+						target = new URL(location, target).toString();
+					} catch {
+						return c.json({ error: "Unsubscribe redirect is invalid" }, 502);
+					}
+					if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === "POST")) {
+						method = "GET";
+						body = undefined;
+					}
+					continue;
+				}
+				if (!res.ok) return c.json({ error: `Unsubscribe request failed (HTTP ${res.status})` }, 502);
+				return c.json({ status: "unsubscribed", method: "one-click" });
+			}
+			return c.json({ error: "Too many unsubscribe redirects" }, 502);
 		} catch (e) {
 			console.error("One-click unsubscribe failed:", (e as Error).message);
 			return c.json({ error: "Unsubscribe request failed" }, 502);
