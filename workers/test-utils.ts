@@ -143,16 +143,16 @@ export function makeFakeMailboxStub() {
 			stub.idempotencyKeys.set(key, { hash: requestHash, status: null, body: null, createdAt: Date.now() });
 			return { state: "new" };
 		},
-		async completeIdempotencyKey(key: string, status: number, body: string) {
+		async completeIdempotencyKey(key: string, requestHash: string, status: number, body: string) {
 			const row = stub.idempotencyKeys.get(key);
-			if (row) {
+			if (row && row.hash === requestHash) {
 				row.status = status;
 				row.body = body;
 			}
 		},
-		async releaseIdempotencyKey(key: string) {
+		async releaseIdempotencyKey(key: string, requestHash: string) {
 			const row = stub.idempotencyKeys.get(key);
-			if (row && row.status === null) stub.idempotencyKeys.delete(key);
+			if (row && row.hash === requestHash && row.status === null) stub.idempotencyKeys.delete(key);
 		},
 		async hasMessageId(id: string) {
 			return rows.some((r) => r.email.message_id === id);

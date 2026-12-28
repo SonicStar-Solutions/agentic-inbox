@@ -203,8 +203,8 @@ describe("MailboxDO idempotency keys", () => {
 				rows = rows.filter((r) => !(r.created_at < params[0]));
 				return [];
 			}
-			if (/DELETE FROM idempotency_keys WHERE key = \? AND status IS NULL/i.test(query)) {
-				rows = rows.filter((r) => !(r.key === params[0] && r.status === null));
+			if (/DELETE FROM idempotency_keys WHERE key = \? AND request_hash = \? AND status IS NULL/i.test(query)) {
+				rows = rows.filter((r) => !(r.key === params[0] && r.request_hash === params[1] && r.status === null));
 				return [];
 			}
 			if (/SELECT request_hash, status, body FROM idempotency_keys/i.test(query)) {
@@ -215,7 +215,7 @@ describe("MailboxDO idempotency keys", () => {
 				return [];
 			}
 			if (/UPDATE idempotency_keys SET status/i.test(query)) {
-				const row = rows.find((r) => r.key === params[2]);
+				const row = rows.find((r) => r.key === params[2] && r.request_hash === params[3]);
 				if (row) {
 					row.status = params[0];
 					row.body = params[1];
@@ -238,7 +238,7 @@ describe("MailboxDO idempotency keys", () => {
 		const { mailbox } = setup();
 		expect(await mailbox.claimIdempotencyKey("k1", "hash-a")).toEqual({ state: "new" });
 		expect(await mailbox.claimIdempotencyKey("k1", "hash-a")).toEqual({ state: "in-progress" });
-		await mailbox.completeIdempotencyKey("k1", 202, '{"id":"m1"}');
+		await mailbox.completeIdempotencyKey("k1", "hash-a", 202, '{"id":"m1"}');
 		expect(await mailbox.claimIdempotencyKey("k1", "hash-a")).toEqual({ state: "replay", status: 202, body: '{"id":"m1"}' });
 	});
 
@@ -251,12 +251,12 @@ describe("MailboxDO idempotency keys", () => {
 	it("releases a pending claim after failure but never a completed one", async () => {
 		const { mailbox } = setup();
 		await mailbox.claimIdempotencyKey("pending", "h");
-		await mailbox.releaseIdempotencyKey("pending");
+		await mailbox.releaseIdempotencyKey("pending", "h");
 		expect(await mailbox.claimIdempotencyKey("pending", "h")).toEqual({ state: "new" });
 
 		await mailbox.claimIdempotencyKey("done", "h");
-		await mailbox.completeIdempotencyKey("done", 202, "ok");
-		await mailbox.releaseIdempotencyKey("done");
+		await mailbox.completeIdempotencyKey("done", "h", 202, "ok");
+		await mailbox.releaseIdempotencyKey("done", "h");
 		expect(await mailbox.claimIdempotencyKey("done", "h")).toEqual({ state: "replay", status: 202, body: "ok" });
 	});
 
@@ -264,8 +264,31 @@ describe("MailboxDO idempotency keys", () => {
 		const { mailbox } = setup();
 		const t0 = new Date("2026-01-01T00:00:00Z");
 		await mailbox.claimIdempotencyKey("k1", "hash-a", t0);
-		await mailbox.completeIdempotencyKey("k1", 202, "old");
+		await mailbox.completeIdempotencyKey("k1", "hash-a", 202, "old");
 		const t1 = new Date(t0.getTime() + 24 * 60 * 60 * 1000 + 1000);
 		expect(await mailbox.claimIdempotencyKey("k1", "hash-a", t1)).toEqual({ state: "new" });
+	});
+
+	it("does not let an expired request's completion or release touch a recycled key", async () => {
+		const { mailbox } = setup();
+		const t0 = new Date("2026-01-01T00:00:00Z");
+		const t1 = new Date(t0.getTime() + 24 * 60 * 60 * 1000 + 1000);
+		// First request claims the key, then stalls past the TTL without completing.
+		await mailbox.claimIdempotencyKey("k1", "hash-old", t0);
+		// The key expires and a new request with a different body claims it.
+		expect(await mailbox.claimIdempotencyKey("k1", "hash-new", t1)).toEqual({ state: "new" });
+
+		// The old request finally finishes (or fails): neither call may alter the new claim.
+		await mailbox.completeIdempotencyKey("k1", "hash-old", 202, "old-response");
+		await mailbox.releaseIdempotencyKey("k1", "hash-old");
+		expect(await mailbox.claimIdempotencyKey("k1", "hash-new", t1)).toEqual({ state: "in-progress" });
+
+		// The new request can still complete normally.
+		await mailbox.completeIdempotencyKey("k1", "hash-new", 202, "new-response");
+		expect(await mailbox.claimIdempotencyKey("k1", "hash-new", t1)).toEqual({
+			state: "replay",
+			status: 202,
+			body: "new-response",
+		});
 	});
 });

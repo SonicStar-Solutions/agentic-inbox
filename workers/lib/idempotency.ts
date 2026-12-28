@@ -59,12 +59,13 @@ export async function withIdempotency(c: Context<any>, handler: () => Promise<Re
 	try {
 		response = await handler();
 	} catch (e) {
-		await stub.releaseIdempotencyKey(key).catch(() => {});
+		// Release only our own claim: after the 24h TTL the same key could belong to a newer request.
+		await stub.releaseIdempotencyKey(key, requestHash).catch(() => {});
 		throw e;
 	}
 
 	if (!response.ok) {
-		await stub.releaseIdempotencyKey(key).catch(() => {});
+		await stub.releaseIdempotencyKey(key, requestHash).catch(() => {});
 		return response;
 	}
 
@@ -73,7 +74,7 @@ export async function withIdempotency(c: Context<any>, handler: () => Promise<Re
 	// "in progress" rather than delivering a second time. The 24h TTL clears it.
 	try {
 		const text = await response.clone().text();
-		await stub.completeIdempotencyKey(key, response.status, text);
+		await stub.completeIdempotencyKey(key, requestHash, response.status, text);
 	} catch (e) {
 		console.error("Failed to store idempotency result:", (e as Error)?.message || e);
 	}
