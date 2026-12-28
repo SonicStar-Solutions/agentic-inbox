@@ -324,22 +324,46 @@ app.post("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 	return c.json({ id: messageId, status: "sent" }, 202);
 });
 
-app.post("/api/v1/mailboxes/:mailboxId/drafts", async (c: AppContext) => {
+async function saveDraft(
+	c: AppContext,
+	draft: z.infer<typeof DraftBody>,
+	draftId: string,
+	successStatus: 200 | 201,
+) {
 	const mailboxId = c.req.param("mailboxId")!;
+	const now = new Date().toISOString();
+	const result = await (c.var.mailboxStub as any).upsertDraft({
+		id: draftId,
+		subject: draft.subject || "",
+		sender: mailboxId.toLowerCase(),
+		recipient: (draft.to || "").toLowerCase(),
+		cc: draft.cc?.toLowerCase() || null,
+		bcc: draft.bcc?.toLowerCase() || null,
+		date: now,
+		body: draft.body,
+		in_reply_to: draft.in_reply_to || null,
+		thread_id: draft.thread_id || null,
+	});
+	if (result === null) {
+		return c.json({ error: "That id belongs to a message that is not a draft" }, 409);
+	}
+	return c.json(
+		{ id: draftId, status: "draft", subject: draft.subject || "", recipient: draft.to || "", date: now },
+		successStatus,
+	);
+}
+
+app.post("/api/v1/mailboxes/:mailboxId/drafts", async (c: AppContext) => {
 	const parsed = await parseJsonBody(c, DraftBody);
 	if (!parsed.ok) return parsed.response;
-	const { to, cc, bcc, subject, body, in_reply_to, thread_id, draft_id } = parsed.data;
-	const stub = c.var.mailboxStub;
-	if (draft_id) await stub.deleteEmail(draft_id); // not atomic — create-then-delete would be safer
-	const messageId = crypto.randomUUID();
-	const now = new Date().toISOString();
-	await stub.createEmail(Folders.DRAFT, {
-		id: messageId, subject: subject || "", sender: mailboxId.toLowerCase(),
-		recipient: (to || "").toLowerCase(), cc: cc?.toLowerCase() || null, bcc: bcc?.toLowerCase() || null,
-		date: now, body, in_reply_to: in_reply_to || null, email_references: null,
-		thread_id: thread_id || in_reply_to || messageId,
-	}, []);
-	return c.json({ id: messageId, status: "draft", subject: subject || "", recipient: to || "", date: now }, 201);
+	const draftId = parsed.data.draft_id || crypto.randomUUID();
+	return saveDraft(c, parsed.data, draftId, 201);
+});
+
+app.put("/api/v1/mailboxes/:mailboxId/drafts/:id", async (c: AppContext) => {
+	const parsed = await parseJsonBody(c, DraftBody);
+	if (!parsed.ok) return parsed.response;
+	return saveDraft(c, parsed.data, c.req.param("id")!, 200);
 });
 
 app.get("/api/v1/mailboxes/:mailboxId/emails/:id", async (c: AppContext) => {
