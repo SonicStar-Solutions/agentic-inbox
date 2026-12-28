@@ -193,3 +193,79 @@ describe("MailboxDO.upsertDraft", () => {
 		expect(writes.updated).toHaveLength(0);
 	});
 });
+
+describe("MailboxDO idempotency keys", () => {
+	function fakeSql() {
+		let rows: any[] = [];
+		const exec = vi.fn((query: string, ...params: any[]) => {
+			if (/CREATE TABLE/i.test(query)) return [];
+			if (/DELETE FROM idempotency_keys WHERE created_at </i.test(query)) {
+				rows = rows.filter((r) => !(r.created_at < params[0]));
+				return [];
+			}
+			if (/DELETE FROM idempotency_keys WHERE key = \? AND status IS NULL/i.test(query)) {
+				rows = rows.filter((r) => !(r.key === params[0] && r.status === null));
+				return [];
+			}
+			if (/SELECT request_hash, status, body FROM idempotency_keys/i.test(query)) {
+				return rows.filter((r) => r.key === params[0]);
+			}
+			if (/INSERT INTO idempotency_keys/i.test(query)) {
+				rows.push({ key: params[0], request_hash: params[1], status: null, body: null, created_at: params[2] });
+				return [];
+			}
+			if (/UPDATE idempotency_keys SET status/i.test(query)) {
+				const row = rows.find((r) => r.key === params[2]);
+				if (row) {
+					row.status = params[0];
+					row.body = params[1];
+				}
+				return [];
+			}
+			return [];
+		});
+		return { exec, rows: () => rows };
+	}
+
+	function setup() {
+		const sql = fakeSql();
+		const mailbox = Object.create(MailboxDO.prototype) as MailboxDO;
+		(mailbox as any).ctx = { storage: { sql } };
+		return { mailbox, sql };
+	}
+
+	it("claims a key once, reports in-progress, then replays the completed response", async () => {
+		const { mailbox } = setup();
+		expect(await mailbox.claimIdempotencyKey("k1", "hash-a")).toEqual({ state: "new" });
+		expect(await mailbox.claimIdempotencyKey("k1", "hash-a")).toEqual({ state: "in-progress" });
+		await mailbox.completeIdempotencyKey("k1", 202, '{"id":"m1"}');
+		expect(await mailbox.claimIdempotencyKey("k1", "hash-a")).toEqual({ state: "replay", status: 202, body: '{"id":"m1"}' });
+	});
+
+	it("reports a conflict when the same key carries a different request", async () => {
+		const { mailbox } = setup();
+		await mailbox.claimIdempotencyKey("k1", "hash-a");
+		expect(await mailbox.claimIdempotencyKey("k1", "hash-b")).toEqual({ state: "conflict" });
+	});
+
+	it("releases a pending claim after failure but never a completed one", async () => {
+		const { mailbox } = setup();
+		await mailbox.claimIdempotencyKey("pending", "h");
+		await mailbox.releaseIdempotencyKey("pending");
+		expect(await mailbox.claimIdempotencyKey("pending", "h")).toEqual({ state: "new" });
+
+		await mailbox.claimIdempotencyKey("done", "h");
+		await mailbox.completeIdempotencyKey("done", 202, "ok");
+		await mailbox.releaseIdempotencyKey("done");
+		expect(await mailbox.claimIdempotencyKey("done", "h")).toEqual({ state: "replay", status: 202, body: "ok" });
+	});
+
+	it("expires keys after 24 hours", async () => {
+		const { mailbox } = setup();
+		const t0 = new Date("2026-01-01T00:00:00Z");
+		await mailbox.claimIdempotencyKey("k1", "hash-a", t0);
+		await mailbox.completeIdempotencyKey("k1", 202, "old");
+		const t1 = new Date(t0.getTime() + 24 * 60 * 60 * 1000 + 1000);
+		expect(await mailbox.claimIdempotencyKey("k1", "hash-a", t1)).toEqual({ state: "new" });
+	});
+});

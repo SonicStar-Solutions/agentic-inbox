@@ -32,6 +32,7 @@ import { attachLabels, labelIdFromName, MAX_LABELS, type Label, type LabelColor,
 import { buildBulkWhere, type BulkRequest } from "../lib/bulk";
 import { buildContacts, type Contact, type ContactSource } from "../lib/contacts";
 import { resolveSnoozeFolder, SNOOZE_FOLDER, type SnoozeSummary } from "../lib/snooze";
+import { IDEMPOTENCY_TTL_MS, type IdempotencyClaim } from "../lib/idempotency";
 
 /**
  * SQL expression to normalize email subjects by stripping common
@@ -1691,6 +1692,51 @@ export class MailboxDO extends DurableObject<Env> {
 			if (created) return id;
 		}
 		throw new Error(`Could not create folder "${wanted}"`);
+	}
+
+	// ── Idempotency keys (send / reply / forward / schedule) ────────────
+
+	/**
+	 * Claim an idempotency key for this mailbox. Keys live 24h. Concurrent
+	 * duplicates see "in-progress"; a completed request replays its response;
+	 * the same key with a different request fingerprint is a conflict.
+	 */
+	async claimIdempotencyKey(key: string, requestHash: string, now: Date = new Date()): Promise<IdempotencyClaim> {
+		const sql = this.ctx.storage.sql;
+		sql.exec(
+			`CREATE TABLE IF NOT EXISTS idempotency_keys (
+				key TEXT PRIMARY KEY,
+				request_hash TEXT NOT NULL,
+				status INTEGER,
+				body TEXT,
+				created_at TEXT NOT NULL
+			)`,
+		);
+		sql.exec(`DELETE FROM idempotency_keys WHERE created_at < ?`, new Date(now.getTime() - IDEMPOTENCY_TTL_MS).toISOString());
+		const existing = [
+			...sql.exec(`SELECT request_hash, status, body FROM idempotency_keys WHERE key = ?`, key),
+		][0] as { request_hash: string; status: number | null; body: string | null } | undefined;
+		if (existing) {
+			if (existing.request_hash !== requestHash) return { state: "conflict" };
+			if (existing.status === null || existing.status === undefined) return { state: "in-progress" };
+			return { state: "replay", status: existing.status, body: existing.body ?? "" };
+		}
+		sql.exec(
+			`INSERT INTO idempotency_keys (key, request_hash, status, body, created_at) VALUES (?, ?, NULL, NULL, ?)`,
+			key,
+			requestHash,
+			now.toISOString(),
+		);
+		return { state: "new" };
+	}
+
+	async completeIdempotencyKey(key: string, status: number, body: string): Promise<void> {
+		this.ctx.storage.sql.exec(`UPDATE idempotency_keys SET status = ?, body = ? WHERE key = ?`, status, body, key);
+	}
+
+	/** Drop a still-pending claim after a failed attempt so the client can retry. */
+	async releaseIdempotencyKey(key: string): Promise<void> {
+		this.ctx.storage.sql.exec(`DELETE FROM idempotency_keys WHERE key = ? AND status IS NULL`, key);
 	}
 
 	async createEmail(
