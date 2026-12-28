@@ -128,7 +128,7 @@ A rejected send returns `502` with the provider error, and a rate-limited one re
 ### Aliases and sending later
 
 - **Aliases:** add extra addresses in Settings, on one of your `DOMAINS`. Also route each alias to this Worker in Email Routing (a catch-all rule already does). Mail to an alias lands in the owning mailbox, and the composer gets a From picker.
-- **Send later:** scheduled messages are sent by a Durable Object alarm, so they go out even with the browser closed. They can't have attachments yet. Pending and failed items are on the Scheduled page.
+- **Send later:** scheduled messages are sent by a Durable Object alarm, so they go out even with the browser closed. Attachments are stored in R2 until the message sends (or is cancelled) and are limited to 25 MB in total. Pending and failed items are on the Scheduled page.
 - **Undo send:** a sent message is held for 8 seconds in the browser. Closing the tab in that window cancels it (the tab asks first).
 
 ### Auto-delete (retention)

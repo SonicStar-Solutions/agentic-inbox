@@ -123,6 +123,14 @@ export function makeFakeEnv(opts: {
 						}
 						return value && typeof value === "object" ? value : {};
 					},
+					arrayBuffer: async () => {
+						if (value instanceof Uint8Array) {
+							return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
+						}
+						if (value instanceof ArrayBuffer) return value;
+						if (typeof value === "string") return new TextEncoder().encode(value).buffer;
+						return new ArrayBuffer(0);
+					},
 				};
 			},
 			async put(key: string, value: unknown) {

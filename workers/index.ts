@@ -23,7 +23,13 @@ import { SendEmailRequestSchema } from "./lib/schemas";
 import { parseJsonBody } from "./lib/http";
 import { BulkRequestSchema } from "./lib/bulk";
 import { LabelInputSchema, LabelUpdateSchema } from "./lib/labels";
-import { ScheduleRequestSchema, validateSendAt } from "./lib/scheduled";
+import {
+	ScheduleRequestSchema,
+	deleteScheduledAttachments,
+	scheduledAttachmentsOverLimit,
+	storeScheduledAttachments,
+	validateSendAt,
+} from "./lib/scheduled";
 import { aliasesOf, resolveAlias, syncAliasIndex, validateAliases } from "./lib/aliases";
 import { isAllowedDomain, parseDomains } from "./lib/domains";
 import { isAutoDraftEnabled, readMailboxSettings, validateAgentSettings } from "./lib/mailbox-settings";
@@ -385,6 +391,9 @@ app.post("/api/v1/mailboxes/:mailboxId/emails/schedule", async (c: AppContext) =
 
 	const when = validateSendAt(request.send_at);
 	if (!when.ok) return c.json({ error: when.error }, 400);
+	if (scheduledAttachmentsOverLimit(request.email.attachments)) {
+		return c.json({ error: "Scheduled attachments cannot exceed 25 MB in total" }, 400);
+	}
 	try {
 		validateSender(request.email.to, request.email.from, mailboxId, aliasesOf(await readMailboxSettings(c.env.BUCKET, mailboxId)));
 	} catch (e) {
@@ -392,7 +401,20 @@ app.post("/api/v1/mailboxes/:mailboxId/emails/schedule", async (c: AppContext) =
 		throw e;
 	}
 	const id = crypto.randomUUID();
-	await (c.var.mailboxStub as any).scheduleEmail({ id, mailboxId, request, sendAt: when.iso });
+	// Store attachment bytes in R2 now; the Durable Object payload keeps only their metadata.
+	const attachments = await storeScheduledAttachments(c.env.BUCKET, id, request.email.attachments);
+	try {
+		await (c.var.mailboxStub as any).scheduleEmail({
+			id,
+			mailboxId,
+			request: { ...request, email: { ...request.email, attachments: [] } },
+			sendAt: when.iso,
+			attachments,
+		});
+	} catch (e) {
+		await deleteScheduledAttachments(c.env.BUCKET, attachments.map((a) => a.key)).catch(() => {});
+		throw e;
+	}
 	return c.json({ id, status: "scheduled", send_at: when.iso }, 201);
 });
 
@@ -401,8 +423,14 @@ app.get("/api/v1/mailboxes/:mailboxId/scheduled", async (c: AppContext) => {
 });
 
 app.delete("/api/v1/mailboxes/:mailboxId/scheduled/:id", async (c: AppContext) => {
-	const ok = await (c.var.mailboxStub as any).cancelScheduled(c.req.param("id")!);
-	return ok ? c.body(null, 204) : c.json({ error: "Not found, or already sending" }, 404);
+	// Each DO returns the R2 keys of the cancelled row's attachments (or null when
+	// it could not be cancelled). `true` is accepted for older stubs/tests.
+	const removed = await (c.var.mailboxStub as any).cancelScheduled(c.req.param("id")!);
+	if (removed === null || removed === false) return c.json({ error: "Not found, or already sending" }, 404);
+	if (Array.isArray(removed) && removed.length > 0) {
+		await deleteScheduledAttachments(c.env.BUCKET, removed);
+	}
+	return c.body(null, 204);
 });
 
 app.post("/api/v1/mailboxes/:mailboxId/emails/:id/move", async (c: AppContext) => {
