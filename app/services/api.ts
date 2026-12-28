@@ -117,6 +117,13 @@ const api = {
 		get<EmailListResponse | Email[]>(`/api/v1/mailboxes/${mailboxId}/emails`, { params, signal: opts?.signal }),
 	sendEmail: (mailboxId: string, email: unknown) =>
 		post<void>(`/api/v1/mailboxes/${mailboxId}/emails`, email),
+	snoozeEmail: (mailboxId: string, emailId: string, until: string) =>
+		post<{ status: string; email_id: string; snooze_until: string }>(
+			`/api/v1/mailboxes/${mailboxId}/emails/${emailId}/snooze`,
+			{ until },
+		),
+	unsnoozeEmail: (mailboxId: string, emailId: string) =>
+		del<void>(`/api/v1/mailboxes/${mailboxId}/snoozed/${emailId}`),
 	scheduleEmail: (mailboxId: string, body: unknown) =>
 		post<{ id: string; send_at: string }>(`/api/v1/mailboxes/${mailboxId}/emails/schedule`, body),
 	listScheduled: async (mailboxId: string) => {

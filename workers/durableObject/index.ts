@@ -5,7 +5,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { drizzle } from "drizzle-orm/durable-sqlite";
-import { eq, and, or, asc, desc, sql } from "drizzle-orm";
+import { eq, ne, and, or, asc, desc, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 import * as schema from "../db/schema";
 import { Folders } from "../../shared/folders";
@@ -31,6 +31,7 @@ import type { EmailFull } from "../lib/schemas";
 import { attachLabels, labelIdFromName, MAX_LABELS, type Label, type LabelColor, type LabelWithCount } from "../lib/labels";
 import { buildBulkWhere, type BulkRequest } from "../lib/bulk";
 import { buildContacts, type Contact, type ContactSource } from "../lib/contacts";
+import { resolveSnoozeFolder, SNOOZE_FOLDER, type SnoozeSummary } from "../lib/snooze";
 
 /**
  * SQL expression to normalize email subjects by stripping common
@@ -235,7 +236,8 @@ export class MailboxDO extends DurableObject<Env> {
 
 		const offset = before ? 0 : (page - 1) * limit;
 
-		const conditions: SQL[] = [];
+		// The hidden snooze folder is never listed, even when requested by id/name or unfiltered.
+		const conditions: SQL[] = [ne(schema.emails.folder_id, SNOOZE_FOLDER)];
 		if (folder) {
 			conditions.push(
 				sql`${schema.emails.folder_id} = (SELECT id FROM folders WHERE name = ${folder} OR id = ${folder} LIMIT 1)`,
@@ -291,7 +293,7 @@ export class MailboxDO extends DurableObject<Env> {
 	 */
 	async countEmails(options: { folder?: string; thread_id?: string } = {}) {
 		const { folder, thread_id } = options;
-		const conditions: string[] = [];
+		const conditions: string[] = [`folder_id != '${SNOOZE_FOLDER}'`];
 		const params: (string | number)[] = [];
 
 		if (folder) {
@@ -358,6 +360,7 @@ export class MailboxDO extends DurableObject<Env> {
 						COALESCE(in_reply_to, id) as draft_group_key
 					FROM emails
 					WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
+						AND folder_id != 'snoozed'
 				),
 				draft_stats AS (
 					SELECT
@@ -412,6 +415,7 @@ export class MailboxDO extends DurableObject<Env> {
 					${NORMALIZED_SUBJECT_SQL} as normalized_subject
 				FROM emails
 				WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
+					AND folder_id != 'snoozed'
 			),
 			thread_to_conversation AS (
 				SELECT
@@ -431,6 +435,7 @@ export class MailboxDO extends DurableObject<Env> {
 				FROM emails e
 				LEFT JOIN thread_to_conversation tc
 					ON COALESCE(e.thread_id, e.id) = tc.raw_thread_id
+				WHERE e.folder_id != 'snoozed'
 			),
 			conversation_stats AS (
 				SELECT
@@ -444,6 +449,7 @@ export class MailboxDO extends DurableObject<Env> {
 				WHERE conversation_id IN (
 					SELECT DISTINCT conversation_id FROM all_emails_with_conversation
 					WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
+						AND folder_id != 'snoozed'
 				)
 				GROUP BY conversation_id
 			),
@@ -513,7 +519,8 @@ export class MailboxDO extends DurableObject<Env> {
 				...this.ctx.storage.sql.exec(
 					`SELECT COUNT(DISTINCT COALESCE(in_reply_to, id)) as total
 					 FROM emails
-					 WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)`,
+					 WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
+						AND folder_id != 'snoozed'`,
 					folder,
 				),
 			][0] as { total: number } | undefined;
@@ -530,6 +537,7 @@ export class MailboxDO extends DurableObject<Env> {
 					${NORMALIZED_SUBJECT_SQL} as normalized_subject
 					FROM emails
 					WHERE folder_id = (SELECT id FROM folders WHERE name = ?1 OR id = ?1 LIMIT 1)
+						AND folder_id != 'snoozed'
 				),
 				thread_to_conversation AS (
 					SELECT
@@ -676,6 +684,15 @@ export class MailboxDO extends DurableObject<Env> {
 			.where(eq(schema.emails.id, id))
 			.run();
 
+		// A deleted snoozed email must not leave a stale snooze row (or a live alarm for it).
+		const snoozed = Number(
+			([...this.ctx.storage.sql.exec(`SELECT COUNT(*) AS n FROM snoozed_emails WHERE email_id = ?`, id)][0] as { n: number } | undefined)?.n ?? 0,
+		);
+		if (snoozed > 0) {
+			this.ctx.storage.sql.exec(`DELETE FROM snoozed_emails WHERE email_id = ?`, id);
+			await this.#armAlarm();
+		}
+
 		return emailAttachments;
 	}
 
@@ -696,6 +713,9 @@ export class MailboxDO extends DurableObject<Env> {
 		const deleted = Number(([...sql.exec(`SELECT COUNT(*) AS n FROM emails WHERE ${where}`, cutoffIso)][0] as { n: number }).n);
 		if (deleted === 0) return { deleted: 0, attachments: [] };
 		sql.exec(`DELETE FROM emails WHERE ${where}`, cutoffIso);
+		// Retention can remove a snoozed email; drop its snooze row so no stale alarm/listing remains.
+		sql.exec(`DELETE FROM snoozed_emails WHERE email_id NOT IN (SELECT id FROM emails)`);
+		await this.#armAlarm();
 		this.#notify("emails");
 		return { deleted, attachments };
 	}
@@ -723,7 +743,8 @@ export class MailboxDO extends DurableObject<Env> {
 			.leftJoin(schema.emails, eq(schema.emails.folder_id, schema.folders.id))
 			.groupBy(schema.folders.id, schema.folders.name)
 			.all();
-		return result;
+		// The snooze holding folder is an implementation detail; it is never listed as a folder.
+		return result.filter((folder) => folder.id !== SNOOZE_FOLDER);
 	}
 
 	async createFolder(id: string, name: string, is_deletable: number = 1) {
@@ -762,8 +783,8 @@ export class MailboxDO extends DurableObject<Env> {
 		return result;
 	}
 
-	async deleteFolder(id: string) {
-		this.#notify("all");
+	async deleteFolder(id: string, options: { silent?: boolean } = {}) {
+		if (!options.silent) this.#notify("all");
 		const folder = this.db
 			.select({ is_deletable: schema.folders.is_deletable })
 			.from(schema.folders)
@@ -775,8 +796,10 @@ export class MailboxDO extends DurableObject<Env> {
 		}
 
 		// Deleting a folder must not delete its mail (the foreign key cascades):
-		// move the messages to Archive first (#89).
+		// move the messages to Archive first (#89). Snoozed mail that came from this folder
+		// is also repointed to Archive so restoring it never targets a deleted folder.
 		this.ctx.storage.sql.exec(`UPDATE emails SET folder_id = ? WHERE folder_id = ?`, Folders.ARCHIVE, id);
+		this.ctx.storage.sql.exec(`UPDATE snoozed_emails SET original_folder_id = ? WHERE original_folder_id = ?`, Folders.ARCHIVE, id);
 
 		this.db
 			.delete(schema.folders)
@@ -786,8 +809,10 @@ export class MailboxDO extends DurableObject<Env> {
 		return true;
 	}
 
-	async moveEmail(id: string, folderId: string) {
-		this.#notify("emails");
+	async moveEmail(id: string, folderId: string, options: { silent?: boolean } = {}) {
+		if (!options.silent) this.#notify("emails");
+		// The hidden snooze folder is managed by snoozeEmail(), never a move target.
+		if (folderId === SNOOZE_FOLDER) return false;
 		const folder = this.db
 			.select({ id: schema.folders.id })
 			.from(schema.folders)
@@ -796,11 +821,22 @@ export class MailboxDO extends DurableObject<Env> {
 
 		if (!folder) return false;
 
+		const sql = this.ctx.storage.sql;
+		const before = [...sql.exec(`SELECT folder_id FROM emails WHERE id = ?`, id)][0] as { folder_id: string } | undefined;
+
 		this.db
 			.update(schema.emails)
 			.set({ folder_id: folderId })
 			.where(eq(schema.emails.id, id))
 			.run();
+
+		// Moving a snoozed email is an unsnooze: drop its snooze row (so expiry cannot later
+		// overwrite the move) and bring it back unread in the destination folder.
+		if (before?.folder_id === SNOOZE_FOLDER) {
+			sql.exec(`DELETE FROM snoozed_emails WHERE email_id = ?`, id);
+			sql.exec(`UPDATE emails SET read = 0 WHERE id = ?`, id);
+			if (!options.silent) await this.#armAlarm();
+		}
 
 		return true;
 	}
@@ -817,7 +853,7 @@ export class MailboxDO extends DurableObject<Env> {
 	): { conditions: string[]; params: (string | number)[] } {
 		const { query, folder, from, to, subject, date_start, date_end, is_read, is_starred, has_attachment } = options;
 		const prefix = tableAlias ? `${tableAlias}.` : "";
-		const conditions: string[] = [];
+		const conditions: string[] = [`${prefix}folder_id != '${SNOOZE_FOLDER}'`];
 		const params: (string | number)[] = [];
 		let paramIdx = 0;
 
@@ -1076,19 +1112,140 @@ export class MailboxDO extends DurableObject<Env> {
 	}
 
 	async alarm(): Promise<void> {
+		await this.#restoreDueSnoozes();
 		await this.#sendDueScheduled();
 		await this.#armAlarm();
 	}
 
 	async #armAlarm(): Promise<void> {
-		const next = [
-			...this.ctx.storage.sql.exec(`SELECT MIN(send_at) AS next FROM scheduled_emails WHERE status = 'pending'`),
-		][0] as { next: string | null } | undefined;
-		if (next?.next) {
-			await this.ctx.storage.setAlarm(Math.max(new Date(next.next).getTime(), Date.now() + 1000));
+		const sql = this.ctx.storage.sql;
+		const nextScheduled = [...sql.exec(`SELECT MIN(send_at) AS next FROM scheduled_emails WHERE status = 'pending'`)][0] as
+			| { next: string | null }
+			| undefined;
+		const nextSnooze = [...sql.exec(`SELECT MIN(snooze_until) AS next FROM snoozed_emails`)][0] as
+			| { next: string | null }
+			| undefined;
+		const times = [nextScheduled?.next, nextSnooze?.next]
+			.filter((t): t is string => !!t)
+			.map((t) => new Date(t).getTime())
+			.filter((n) => !Number.isNaN(n));
+		if (times.length > 0) {
+			await this.ctx.storage.setAlarm(Math.max(Math.min(...times), Date.now() + 1000));
 		} else {
 			await this.ctx.storage.deleteAlarm();
 		}
+	}
+
+	// ── Snooze ──────────────────────────────────────────────────────
+
+	/** Move one email into the hidden snooze folder; the alarm restores its original folder, unread. */
+	async snoozeEmail(emailId: string, untilIso: string, options: { silent?: boolean } = {}): Promise<boolean> {
+		const sql = this.ctx.storage.sql;
+		// Only received mail can be snoozed: Sent, Drafts, Trash and already-snoozed rows are rejected.
+		const row = [...sql.exec(`SELECT id, folder_id FROM emails WHERE id = ?`, emailId)][0] as
+			| { id: string; folder_id: string }
+			| undefined;
+		if (!row || ["sent", "draft", "trash", SNOOZE_FOLDER].includes(row.folder_id)) return false;
+		sql.exec(
+			`INSERT INTO snoozed_emails (email_id, original_folder_id, snooze_until, created_at)
+			 SELECT id, folder_id, ?, ? FROM emails WHERE id = ?
+			 ON CONFLICT(email_id) DO UPDATE SET snooze_until = excluded.snooze_until`,
+			untilIso,
+			new Date().toISOString(),
+			emailId,
+		);
+		sql.exec(`UPDATE emails SET folder_id = ?, read = 1 WHERE id = ?`, SNOOZE_FOLDER, emailId);
+		if (!options.silent) {
+			this.#notify("emails");
+			await this.#armAlarm();
+		}
+		return true;
+	}
+
+	/**
+	 * Snooze the received messages of a thread (Sent, Drafts, Trash and already-snoozed rows are
+	 * left alone). Returns how many were snoozed (0 = no snoozable messages in the thread).
+	 */
+	async snoozeThread(threadId: string, untilIso: string): Promise<number> {
+		const sql = this.ctx.storage.sql;
+		const ids = [
+			...sql.exec(
+				`SELECT id FROM emails WHERE thread_id = ? AND folder_id NOT IN ('sent', 'draft', 'trash', 'snoozed')`,
+				threadId,
+			),
+		].map((r: any) => String(r.id));
+		if (ids.length === 0) return 0;
+		const now = new Date().toISOString();
+		for (const id of ids) {
+			sql.exec(
+				`INSERT INTO snoozed_emails (email_id, original_folder_id, snooze_until, created_at)
+				 SELECT id, folder_id, ?, ? FROM emails WHERE id = ?
+				 ON CONFLICT(email_id) DO UPDATE SET snooze_until = excluded.snooze_until`,
+				untilIso,
+				now,
+				id,
+			);
+			sql.exec(`UPDATE emails SET folder_id = ?, read = 1 WHERE id = ?`, SNOOZE_FOLDER, id);
+		}
+		this.#notify("emails");
+		await this.#armAlarm();
+		return ids.length;
+	}
+
+	/** Bring a snoozed email back to its original folder, unread, now. Returns false when it was not snoozed. */
+	async unsnoozeEmail(emailId: string, options: { silent?: boolean } = {}): Promise<boolean> {
+		const sql = this.ctx.storage.sql;
+		const row = [...sql.exec(`SELECT email_id, original_folder_id FROM snoozed_emails WHERE email_id = ?`, emailId)][0] as
+			| { email_id: string; original_folder_id: string }
+			| undefined;
+		if (!row) return false;
+		const folder = resolveSnoozeFolder(row.original_folder_id, (folderId) =>
+			[...sql.exec(`SELECT 1 FROM folders WHERE id = ?`, folderId)].length > 0,
+		);
+		sql.exec(`UPDATE emails SET folder_id = ?, read = 0 WHERE id = ?`, folder, emailId);
+		sql.exec(`DELETE FROM snoozed_emails WHERE email_id = ?`, emailId);
+		if (!options.silent) {
+			this.#notify("emails");
+			await this.#armAlarm();
+		}
+		return true;
+	}
+
+	async listSnoozed(): Promise<SnoozeSummary[]> {
+		const rows = [
+			...this.ctx.storage.sql.exec(
+				`SELECT s.email_id, s.snooze_until, e.thread_id, e.subject, e.sender
+				 FROM snoozed_emails s LEFT JOIN emails e ON e.id = s.email_id
+				 ORDER BY s.snooze_until ASC LIMIT 200`,
+			),
+		] as any[];
+		return rows.map((r) => ({
+			email_id: r.email_id,
+			thread_id: r.thread_id ?? null,
+			subject: r.subject ?? null,
+			sender: r.sender ?? null,
+			snooze_until: r.snooze_until,
+		}));
+	}
+
+	/** Alarm work: return due snoozed emails to their original folder, unread. */
+	async #restoreDueSnoozes(): Promise<void> {
+		const sql = this.ctx.storage.sql;
+		const due = [
+			...sql.exec(
+				`SELECT email_id, original_folder_id FROM snoozed_emails WHERE snooze_until <= ? ORDER BY snooze_until ASC LIMIT 100`,
+				new Date().toISOString(),
+			),
+		] as { email_id: string; original_folder_id: string }[];
+		if (due.length === 0) return;
+		for (const { email_id, original_folder_id } of due) {
+			const folder = resolveSnoozeFolder(original_folder_id, (folderId) =>
+				[...sql.exec(`SELECT 1 FROM folders WHERE id = ?`, folderId)].length > 0,
+			);
+			sql.exec(`UPDATE emails SET folder_id = ?, read = 0 WHERE id = ?`, folder, email_id);
+			sql.exec(`DELETE FROM snoozed_emails WHERE email_id = ?`, email_id);
+		}
+		this.#notify("emails");
 	}
 
 	async #sendDueScheduled(): Promise<void> {
@@ -1250,7 +1407,7 @@ export class MailboxDO extends DurableObject<Env> {
 			...this.ctx.storage.sql.exec(
 				`SELECT l.id, l.name, l.color,
 				        (SELECT COUNT(*) FROM email_labels el JOIN emails e ON e.id = el.email_id
-				          WHERE el.label_id = l.id AND e.folder_id != 'trash') AS count
+				          WHERE el.label_id = l.id AND e.folder_id NOT IN ('trash', 'snoozed')) AS count
 				 FROM labels l ORDER BY l.name COLLATE NOCASE ASC`,
 			),
 		] as any[];
@@ -1347,7 +1504,7 @@ export class MailboxDO extends DurableObject<Env> {
 				`SELECT e.id, e.subject, e.sender, e.sender_name, e.recipient, e.cc, e.bcc, e.date, e.read, e.starred,
 				        e.in_reply_to, e.email_references, e.thread_id, e.folder_id, SUBSTR(e.body, 1, 300) AS snippet
 				 FROM emails e JOIN email_labels el ON el.email_id = e.id
-				 WHERE el.label_id = ? AND e.folder_id != 'trash'
+				 WHERE el.label_id = ? AND e.folder_id NOT IN ('trash', 'snoozed')
 				 ORDER BY e.date DESC LIMIT ? OFFSET ?`,
 				labelId,
 				size,
@@ -1355,7 +1512,7 @@ export class MailboxDO extends DurableObject<Env> {
 			),
 		] as any[];
 		const totalCount = Number(
-			([...sql.exec(`SELECT COUNT(*) AS n FROM email_labels el JOIN emails e ON e.id = el.email_id WHERE el.label_id = ? AND e.folder_id != 'trash'`, labelId)][0] as { n: number }).n,
+			([...sql.exec(`SELECT COUNT(*) AS n FROM email_labels el JOIN emails e ON e.id = el.email_id WHERE el.label_id = ? AND e.folder_id NOT IN ('trash', 'snoozed')`, labelId)][0] as { n: number }).n,
 		);
 		return {
 			emails: emails.map((email) => ({
@@ -1369,10 +1526,13 @@ export class MailboxDO extends DurableObject<Env> {
 
 	// ── Bulk actions ───────────────────────────────────────────────
 
-	async bulkUpdate(req: BulkRequest): Promise<
+	async bulkUpdate(
+		req: BulkRequest,
+		options: { silent?: boolean } = {},
+	): Promise<
 		{ count: number; attachments: { email_id: string; id: string; filename: string }[] } | { error: string }
 	> {
-		this.#notify("emails");
+		if (!options.silent) this.#notify("emails");
 		const { where, params } = buildBulkWhere(req);
 		const sql = this.ctx.storage.sql;
 		// rowsWritten also counts index writes, so count the matched rows instead.
@@ -1394,9 +1554,14 @@ export class MailboxDO extends DurableObject<Env> {
 			}
 			case "move": {
 				const folder = [...sql.exec(`SELECT id FROM folders WHERE id = ? LIMIT 1`, req.folderId!)][0] as { id: string } | undefined;
-				if (!folder) return { error: "Folder not found" };
-				const count = matched();
-				sql.exec(`UPDATE emails SET folder_id = ? WHERE ${where}`, folder.id, ...params);
+				if (!folder || req.folderId === SNOOZE_FOLDER) return { error: "Folder not found" };
+				// Snoozed emails are hidden and managed by the snooze lifecycle; a bulk move must not
+				// pull them out behind the snooze row's back, so exclude them and count only moved rows.
+				const movableWhere = `${where} AND folder_id != '${SNOOZE_FOLDER}'`;
+				const count = Number(
+					([...sql.exec(`SELECT COUNT(*) AS n FROM emails WHERE ${movableWhere}`, ...params)][0] as { n: number }).n,
+				);
+				sql.exec(`UPDATE emails SET folder_id = ? WHERE ${movableWhere}`, folder.id, ...params);
 				return { count, attachments: [] };
 			}
 			case "label":
@@ -1419,6 +1584,8 @@ export class MailboxDO extends DurableObject<Env> {
 					...sql.exec(`SELECT email_id, id, filename FROM attachments WHERE email_id IN (${marks})`, ...ids),
 				] as unknown as { email_id: string; id: string; filename: string }[];
 				sql.exec(`DELETE FROM emails WHERE id IN (${marks})`, ...ids);
+				sql.exec(`DELETE FROM snoozed_emails WHERE email_id IN (${marks})`, ...ids);
+				await this.#armAlarm();
 				return { count: ids.length, attachments };
 			}
 		}
