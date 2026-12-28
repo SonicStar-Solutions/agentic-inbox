@@ -1092,13 +1092,10 @@ export class MailboxDO extends DurableObject<Env> {
 	async snoozeEmail(emailId: string, untilIso: string, options: { silent?: boolean } = {}): Promise<boolean> {
 		const sql = this.ctx.storage.sql;
 		// Only received mail can be snoozed: Sent, Drafts, Trash and already-snoozed rows are rejected.
-		const row = [
-			...sql.exec(
-				`SELECT id FROM emails WHERE id = ? AND folder_id NOT IN ('sent', 'draft', 'trash', 'snoozed')`,
-				emailId,
-			),
-		][0];
-		if (!row) return false;
+		const row = [...sql.exec(`SELECT id, folder_id FROM emails WHERE id = ?`, emailId)][0] as
+			| { id: string; folder_id: string }
+			| undefined;
+		if (!row || ["sent", "draft", "trash", SNOOZE_FOLDER].includes(row.folder_id)) return false;
 		sql.exec(
 			`INSERT INTO snoozed_emails (email_id, original_folder_id, snooze_until, created_at)
 			 SELECT id, folder_id, ?, ? FROM emails WHERE id = ?
@@ -1146,7 +1143,7 @@ export class MailboxDO extends DurableObject<Env> {
 	}
 
 	/** Bring a snoozed email back to its original folder, unread, now. Returns false when it was not snoozed. */
-	async unsnoozeEmail(emailId: string): Promise<boolean> {
+	async unsnoozeEmail(emailId: string, options: { silent?: boolean } = {}): Promise<boolean> {
 		const sql = this.ctx.storage.sql;
 		const row = [...sql.exec(`SELECT email_id, original_folder_id FROM snoozed_emails WHERE email_id = ?`, emailId)][0] as
 			| { email_id: string; original_folder_id: string }
@@ -1157,8 +1154,10 @@ export class MailboxDO extends DurableObject<Env> {
 		);
 		sql.exec(`UPDATE emails SET folder_id = ?, read = 0 WHERE id = ?`, folder, emailId);
 		sql.exec(`DELETE FROM snoozed_emails WHERE email_id = ?`, emailId);
-		this.#notify("emails");
-		await this.#armAlarm();
+		if (!options.silent) {
+			this.#notify("emails");
+			await this.#armAlarm();
+		}
 		return true;
 	}
 

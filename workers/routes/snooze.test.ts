@@ -86,14 +86,16 @@ describe("snooze API", () => {
 			{ folder: "sent", email: { id: "s1", thread_id: "t9", subject: "Sent", sender: "alice@example.com", read: true }, attachments: [] },
 			{ folder: "draft", email: { id: "d1", thread_id: "t9", subject: "Draft", sender: "alice@example.com", read: true }, attachments: [] },
 			{ folder: "trash", email: { id: "x1", thread_id: "t9", subject: "Trashed", sender: "a@example.net", read: true }, attachments: [] },
+			{ folder: "snoozed", email: { id: "z1", thread_id: "t9", subject: "Already snoozed", sender: "a@example.net", read: true }, attachments: [] },
 		);
 
-		for (const id of ["s1", "d1", "x1"]) {
-			expect((await call(env, `/emails/${id}/snooze`, jsonPost({ until: later() }))).status).toBe(404);
+		for (const id of ["s1", "d1", "x1", "z1"]) {
+			expect((await call(env, `/emails/${id}/snooze`, jsonPost({ until: later() }))).status, id).toBe(404);
 		}
 		expect(stub.rows.find((r) => r.email.id === "s1")?.folder).toBe("sent");
 		expect(stub.rows.find((r) => r.email.id === "d1")?.folder).toBe("draft");
 		expect(stub.rows.find((r) => r.email.id === "x1")?.folder).toBe("trash");
+		expect(stub.rows.find((r) => r.email.id === "z1")?.folder).toBe("snoozed");
 		expect(stub.snoozed.size).toBe(0);
 	});
 
