@@ -38,11 +38,10 @@ export default function AiRewriteMenu({ mailboxId, body, disabled, onApply }: Ai
 	const [rewriting, setRewriting] = useState<RewriteTone | null>(null);
 	const ref = useRef<HTMLDivElement>(null);
 	const text = useMemo(() => draftTextForRewrite(body), [body]);
-	// Latest draft HTML, so a rewrite that finishes after the user kept typing can detect it.
+	// Latest draft HTML, updated synchronously on every render so a rewrite that resolves
+	// before effects flush (after the user kept typing) still sees the newer edit.
 	const latestBodyRef = useRef(body);
-	useEffect(() => {
-		latestBodyRef.current = body;
-	}, [body]);
+	latestBodyRef.current = body;
 	const enabled = config?.features?.aiAgent === true;
 
 	useEffect(() => {
