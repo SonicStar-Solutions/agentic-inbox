@@ -72,18 +72,33 @@ export function isAllowedUnsubscribeUrl(raw: string): boolean {
 		}
 		if (host.includes(":")) {
 			if (host === "::1" || host === "::" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:")) return false;
+			// IPv4-mapped IPv6 (e.g. [::ffff:127.0.0.1] which URL normalises to ::ffff:7f00:1).
+			const mappedHex = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+			if (mappedHex) {
+				const hi = parseInt(mappedHex[1], 16);
+				const lo = parseInt(mappedHex[2], 16);
+				if (isBlockedIPv4(hi >> 8, hi & 0xff, lo >> 8, lo & 0xff)) return false;
+			}
+			const mappedDotted = host.match(/^::ffff:(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/i);
+			if (mappedDotted && isBlockedIPv4(Number(mappedDotted[1]), Number(mappedDotted[2]), Number(mappedDotted[3]), Number(mappedDotted[4]))) {
+				return false;
+			}
+			if (/^::(?:0:)*\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return false;
 		}
 		const v4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-		if (v4) {
-			const a = Number(v4[1]);
-			const b = Number(v4[2]);
-			if (a === 0 || a === 10 || a === 127) return false;
-			if (a === 169 && b === 254) return false;
-			if (a === 172 && b >= 16 && b <= 31) return false;
-			if (a === 192 && b === 168) return false;
-		}
+		if (v4 && isBlockedIPv4(Number(v4[1]), Number(v4[2]), Number(v4[3]), Number(v4[4]))) return false;
 		return true;
 	} catch {
 		return false;
 	}
+}
+
+/** Loopback, private, link-local and unspecified IPv4 ranges. */
+function isBlockedIPv4(a: number, b: number, c: number, d: number): boolean {
+	if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+	if (a === 0 || a === 10 || a === 127) return true;
+	if (a === 169 && b === 254) return true;
+	if (a === 172 && b >= 16 && b <= 31) return true;
+	if (a === 192 && b === 168) return true;
+	return false;
 }

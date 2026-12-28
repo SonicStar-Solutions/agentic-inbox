@@ -71,9 +71,18 @@ describe("isAllowedUnsubscribeUrl", () => {
 			"http://169.254.169.254/latest/meta-data",
 			"http://[::1]/u",
 			"http://[fd00::1]/u",
+			"http://[::ffff:127.0.0.1]/u",
+			"http://[::ffff:10.0.0.1]/u",
+			"http://[::ffff:172.16.0.1]/u",
+			"http://[::ffff:192.168.1.1]/u",
+			"http://[::ffff:169.254.169.254]/latest/meta-data",
 			"not a url",
 		]) {
 			expect(isAllowedUnsubscribeUrl(url), url).toBe(false);
 		}
+	});
+
+	it("allows an IPv4-mapped IPv6 literal that points at a public address", () => {
+		expect(isAllowedUnsubscribeUrl("http://[::ffff:8.8.8.8]/u")).toBe(true);
 	});
 });

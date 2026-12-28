@@ -116,6 +116,26 @@ describe("POST /emails/:id/unsubscribe", () => {
 		expect((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].redirect).toBe("manual");
 	});
 
+	it("blocks a redirect to an IPv4-mapped IPv6 loopback address", async () => {
+		const { env } = setup(headers("<https://lists.example.com/u/1>", "List-Unsubscribe=One-Click"));
+		const fetchMock = vi.fn(async () => new Response(null, { status: 307, headers: { location: "http://[::ffff:127.0.0.1]/admin" } }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const res = await unsubscribe(env);
+
+		expect(res.status).toBe(400);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("blocks an initial IPv4-mapped IPv6 loopback URL without fetching", async () => {
+		const { env } = setup(headers("<http://[::ffff:127.0.0.1]/unsub>", "List-Unsubscribe=One-Click"));
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+
+		expect((await unsubscribe(env)).status).toBe(400);
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
 	it("follows a redirect to another public URL, checking each hop", async () => {
 		const { env } = setup(headers("<https://lists.example.com/u/1>", "List-Unsubscribe=One-Click"));
 		const fetchMock = vi
