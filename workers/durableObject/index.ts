@@ -1548,8 +1548,8 @@ export class MailboxDO extends DurableObject<Env> {
 				in_reply_to: email.in_reply_to ?? existing?.in_reply_to ?? null,
 				email_references: email.email_references ?? existing?.email_references ?? null,
 				thread_id: email.thread_id ?? existing?.thread_id ?? email.in_reply_to ?? email.id,
-				message_id: existing?.message_id ?? email.message_id ?? null,
-				raw_headers: existing?.raw_headers ?? email.raw_headers ?? null,
+				message_id: email.message_id ?? existing?.message_id ?? null,
+				raw_headers: email.raw_headers ?? existing?.raw_headers ?? null,
 			};
 
 			if (existing) {

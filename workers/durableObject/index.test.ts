@@ -137,6 +137,44 @@ describe("MailboxDO.upsertDraft", () => {
 		expect(writes.updated[0]).toMatchObject({ in_reply_to: "new", thread_id: "new-thread" });
 	});
 
+	it("lets caller-supplied message_id and raw_headers replace existing draft values", async () => {
+		const existing = {
+			folder_id: "draft",
+			in_reply_to: null,
+			email_references: null,
+			thread_id: "t1",
+			message_id: "old-message-id",
+			raw_headers: "[]",
+		};
+		const { db, writes } = fakeDb(existing);
+		const { mailbox } = makeMailbox(db);
+
+		await mailbox.upsertDraft(
+			{ ...draft, message_id: "new-message-id", raw_headers: '[{"key":"x","value":"y"}]' },
+			{ silent: true },
+		);
+		expect(writes.updated[0]).toMatchObject({
+			message_id: "new-message-id",
+			raw_headers: '[{"key":"x","value":"y"}]',
+		});
+	});
+
+	it("keeps existing message_id and raw_headers when the caller does not supply them", async () => {
+		const existing = {
+			folder_id: "draft",
+			in_reply_to: null,
+			email_references: null,
+			thread_id: "t1",
+			message_id: "old-message-id",
+			raw_headers: "[]",
+		};
+		const { db, writes } = fakeDb(existing);
+		const { mailbox } = makeMailbox(db);
+
+		await mailbox.upsertDraft({ ...draft }, { silent: true });
+		expect(writes.updated[0]).toMatchObject({ message_id: "old-message-id", raw_headers: "[]" });
+	});
+
 	it("refuses an id that lives outside Drafts without writing anything", async () => {
 		const existing = {
 			folder_id: "sent",
