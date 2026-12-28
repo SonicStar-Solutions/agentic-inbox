@@ -12,10 +12,13 @@ afterEach(() => vi.restoreAllMocks());
 describe("DELETE /mailboxes/:id purges stored data (#89)", () => {
 	it("removes attachment blobs, the agent history and the settings marker", async () => {
 		const stub: any = makeFakeMailboxStub();
-		stub.purgeAll = vi.fn(async () => [
-			{ email_id: "e1", id: "a1", filename: "a.pdf" },
-			{ email_id: "e2", id: "a2", filename: "b.png" },
-		]);
+		stub.purgeAll = vi.fn(async () => ({
+			attachments: [
+				{ email_id: "e1", id: "a1", filename: "a.pdf" },
+				{ email_id: "e2", id: "a2", filename: "b.png" },
+			],
+			scheduledAttachmentKeys: ["attachments/scheduled/s1/x/report.pdf"],
+		}));
 		const { env, agentCalls } = makeFakeEnv({ stubs: { "alice@example.com": stub } });
 		const deleted: string[] = [];
 		env.BUCKET.delete = async (k: string | string[]) => void deleted.push(...[k].flat());
@@ -23,7 +26,12 @@ describe("DELETE /mailboxes/:id purges stored data (#89)", () => {
 		const res = await app.request("/api/v1/mailboxes/alice@example.com", { method: "DELETE" }, env, fakeExecutionCtx().ctx);
 		expect(res.status).toBe(204);
 		expect(stub.purgeAll).toHaveBeenCalledOnce();
-		expect(deleted).toEqual(["attachments/e1/a1/a.pdf", "attachments/e2/a2/b.png", "mailboxes/alice@example.com.json"]);
+		expect(deleted).toEqual([
+			"attachments/e1/a1/a.pdf",
+			"attachments/e2/a2/b.png",
+			"attachments/scheduled/s1/x/report.pdf",
+			"mailboxes/alice@example.com.json",
+		]);
 		expect(agentCalls.map((c) => c.url)).toEqual([]); // fake agent reads a JSON body; purge sends none
 	});
 

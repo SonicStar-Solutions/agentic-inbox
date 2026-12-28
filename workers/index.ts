@@ -24,6 +24,7 @@ import { parseJsonBody } from "./lib/http";
 import { BulkRequestSchema } from "./lib/bulk";
 import { LabelInputSchema, LabelUpdateSchema } from "./lib/labels";
 import {
+	InvalidScheduledAttachmentError,
 	ScheduleRequestSchema,
 	deleteScheduledAttachments,
 	scheduledAttachmentsOverLimit,
@@ -227,8 +228,14 @@ app.delete("/api/v1/mailboxes/:mailboxId", async (c) => {
 	if (!(await c.env.BUCKET.head(key))) return c.json({ error: "Not found" }, 404);
 	// Remove the mailbox's data first and the settings marker last, so a failure
 	// part-way leaves the mailbox visible and the delete can simply be retried.
-	const attachments = await c.env.MAILBOX.get(c.env.MAILBOX.idFromName(mailboxId)).purgeAll();
-	const keys = attachments.map((a) => `attachments/${a.email_id}/${a.id}/${a.filename}`);
+	const purged = await c.env.MAILBOX.get(c.env.MAILBOX.idFromName(mailboxId)).purgeAll();
+	// Older stubs returned just the attachment list; the current DO also reports scheduled-send blobs.
+	const attachments = Array.isArray(purged) ? purged : purged.attachments ?? [];
+	const scheduledKeys = Array.isArray(purged) ? [] : purged.scheduledAttachmentKeys ?? [];
+	const keys = [
+		...attachments.map((a: { email_id: string; id: string; filename: string }) => `attachments/${a.email_id}/${a.id}/${a.filename}`),
+		...scheduledKeys,
+	];
 	for (let i = 0; i < keys.length; i += 1000) await c.env.BUCKET.delete(keys.slice(i, i + 1000));
 	try {
 		const agent = await getAgentByName(c.env.EMAIL_AGENT, mailboxId);
@@ -402,7 +409,13 @@ app.post("/api/v1/mailboxes/:mailboxId/emails/schedule", async (c: AppContext) =
 	}
 	const id = crypto.randomUUID();
 	// Store attachment bytes in R2 now; the Durable Object payload keeps only their metadata.
-	const attachments = await storeScheduledAttachments(c.env.BUCKET, id, request.email.attachments);
+	let attachments;
+	try {
+		attachments = await storeScheduledAttachments(c.env.BUCKET, id, request.email.attachments);
+	} catch (e) {
+		if (e instanceof InvalidScheduledAttachmentError) return c.json({ error: e.message }, 400);
+		throw e;
+	}
 	try {
 		await (c.var.mailboxStub as any).scheduleEmail({
 			id,

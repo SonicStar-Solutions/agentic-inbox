@@ -50,6 +50,16 @@ describe("scheduled sends API (#89)", () => {
 		expect(Array.from(objects.get(job.attachments[0].key) as Uint8Array)).toEqual([65]);
 	});
 
+	it("rejects invalid base64 attachment content with 400 and stores nothing", async () => {
+		const { stub, env, objects } = setup();
+		const bad = { content: "not base64!!!", filename: "bad.txt", type: "text/plain", disposition: "attachment" as const };
+		const res = await call(env, "/emails/schedule", jsonPost({ kind: "compose", send_at: inAnHour(), email: { ...email, attachments: [bad] } }));
+		expect(res.status).toBe(400);
+		expect(((await res.json()) as any).error).toMatch(/base64/);
+		expect(stub.scheduleEmail).not.toHaveBeenCalled();
+		expect([...objects.keys()].filter((k) => k.startsWith("attachments/scheduled/"))).toEqual([]);
+	});
+
 	it("deletes stored attachment bytes when scheduling fails", async () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const { stub, env, objects } = setup();

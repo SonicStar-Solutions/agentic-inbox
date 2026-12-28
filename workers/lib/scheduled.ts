@@ -71,27 +71,47 @@ function bytesToBase64(bytes: Uint8Array): string {
 	return btoa(binary);
 }
 
-/** Store scheduled attachment bytes in R2 and return the metadata kept in the job payload. */
+/** Raised when a caller sends attachment content that is not valid base64. */
+export class InvalidScheduledAttachmentError extends Error {}
+
+/**
+ * Store scheduled attachment bytes in R2 and return the metadata kept in the job payload.
+ * If a later attachment fails to decode or upload, any objects already written for this
+ * job are deleted before the error is rethrown, so a partial upload leaves nothing behind.
+ */
 export async function storeScheduledAttachments(
 	bucket: Env["BUCKET"],
 	scheduledId: string,
 	attachments: OutboundAttachment[] | undefined,
 ): Promise<ScheduledAttachmentMeta[]> {
 	const metas: ScheduledAttachmentMeta[] = [];
-	for (const att of attachments ?? []) {
-		const safeFilename = (att.filename || "untitled").replace(/[\/\\:*?"<>|\x00-\x1f]/g, "_");
-		const key = `attachments/scheduled/${scheduledId}/${crypto.randomUUID()}/${safeFilename}`;
-		const bytes = Uint8Array.from(atob(att.content), (ch) => ch.charCodeAt(0));
-		await bucket.put(key, bytes);
-		metas.push({
-			key,
-			filename: safeFilename,
-			type: att.type,
-			disposition: att.disposition,
-			...(att.contentId ? { contentId: att.contentId } : {}),
-		});
+	const written: string[] = [];
+	try {
+		for (const att of attachments ?? []) {
+			let bytes: Uint8Array;
+			try {
+				const binary = atob(att.content);
+				bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
+			} catch {
+				throw new InvalidScheduledAttachmentError(`Attachment "${att.filename || "untitled"}" is not valid base64`);
+			}
+			const safeFilename = (att.filename || "untitled").replace(/[\/\\:*?"<>|\x00-\x1f]/g, "_");
+			const key = `attachments/scheduled/${scheduledId}/${crypto.randomUUID()}/${safeFilename}`;
+			await bucket.put(key, bytes);
+			written.push(key);
+			metas.push({
+				key,
+				filename: safeFilename,
+				type: att.type,
+				disposition: att.disposition,
+				...(att.contentId ? { contentId: att.contentId } : {}),
+			});
+		}
+		return metas;
+	} catch (e) {
+		if (written.length > 0) await bucket.delete(written).catch(() => {});
+		throw e;
 	}
-	return metas;
 }
 
 /** Read scheduled attachment bytes back from R2 for delivery. Throws if a file is missing. */

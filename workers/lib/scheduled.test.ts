@@ -7,6 +7,7 @@ import { makeFakeEnv } from "../test-utils";
 import {
 	base64DecodedSize,
 	deleteScheduledAttachments,
+	InvalidScheduledAttachmentError,
 	loadScheduledAttachments,
 	ScheduleRequestSchema,
 	scheduledAttachmentsOverLimit,
@@ -68,6 +69,35 @@ describe("scheduled attachments", () => {
 
 		await deleteScheduledAttachments(env.BUCKET, metas.map((m) => m.key));
 		expect(objects.has(metas[0].key)).toBe(false);
+	});
+
+	it("cleans up already-written objects when a later attachment fails to upload", async () => {
+		const { env, objects } = makeFakeEnv();
+		const realPut = env.BUCKET.put.bind(env.BUCKET);
+		let puts = 0;
+		env.BUCKET.put = async (key: string, value: unknown) => {
+			puts++;
+			if (puts === 2) throw new Error("R2 unavailable");
+			await realPut(key, value);
+		};
+		const attachments = [
+			{ content: "QQ==", filename: "one.txt", type: "text/plain", disposition: "attachment" as const },
+			{ content: "Qg==", filename: "two.txt", type: "text/plain", disposition: "attachment" as const },
+		];
+
+		await expect(storeScheduledAttachments(env.BUCKET, "job-2", attachments)).rejects.toThrow("R2 unavailable");
+		expect([...objects.keys()].filter((k) => k.startsWith("attachments/scheduled/job-2/"))).toEqual([]);
+	});
+
+	it("rejects invalid base64 and writes nothing", async () => {
+		const { env, objects } = makeFakeEnv();
+		const attachments = [
+			{ content: "QQ==", filename: "one.txt", type: "text/plain", disposition: "attachment" as const },
+			{ content: "!!!not-base64!!!", filename: "bad.txt", type: "text/plain", disposition: "attachment" as const },
+		];
+
+		await expect(storeScheduledAttachments(env.BUCKET, "job-3", attachments)).rejects.toBeInstanceOf(InvalidScheduledAttachmentError);
+		expect([...objects.keys()].filter((k) => k.startsWith("attachments/scheduled/job-3/"))).toEqual([]);
 	});
 
 	it("throws when a stored attachment is missing", async () => {

@@ -1050,23 +1050,27 @@ export class MailboxDO extends DurableObject<Env> {
 
 	/**
 	 * Cancel a scheduled message. A message that is mid-send can't be cancelled.
-	 * Returns the R2 keys of its attachment bytes so the route can delete them,
-	 * or null when the row is missing or already sending.
+	 * R2 attachment bytes are deleted BEFORE the SQL row: if storage cleanup fails the
+	 * row stays put, so retrying the cancel can finish the job instead of getting a 404.
+	 * Returns the deleted R2 keys, or null when the row is missing or already sending.
 	 */
 	async cancelScheduled(id: string): Promise<string[] | null> {
-		this.#notify("scheduled");
 		const row = [...this.ctx.storage.sql.exec(`SELECT status, payload FROM scheduled_emails WHERE id = ?`, id)][0] as
 			| { status: string; payload?: string }
 			| undefined;
 		if (!row || row.status === "sending") return null;
-		this.ctx.storage.sql.exec(`DELETE FROM scheduled_emails WHERE id = ?`, id);
-		await this.#armAlarm();
+		let keys: string[] = [];
 		try {
 			const parsed = JSON.parse(row.payload ?? "{}") as { attachments?: ScheduledAttachmentMeta[] };
-			return (parsed.attachments ?? []).map((a) => a.key);
+			keys = (parsed.attachments ?? []).map((a) => a.key).filter((k) => typeof k === "string");
 		} catch {
-			return [];
+			keys = [];
 		}
+		await deleteScheduledAttachments(this.env.BUCKET, keys);
+		this.ctx.storage.sql.exec(`DELETE FROM scheduled_emails WHERE id = ?`, id);
+		await this.#armAlarm();
+		this.#notify("scheduled");
+		return keys;
 	}
 
 	async alarm(): Promise<void> {
@@ -1089,13 +1093,29 @@ export class MailboxDO extends DurableObject<Env> {
 		const sql = this.ctx.storage.sql;
 		const now = new Date();
 		// A row left in 'sending' means the object was interrupted mid-send. Don't
-		// retry it blindly (that could double-send): flag it for the user instead.
+		// retry it blindly (that could double-send): flag it for the user instead, and
+		// delete any attachment bytes those interrupted rows still hold.
+		const staleCutoff = new Date(now.getTime() - 5 * 60 * 1000).toISOString();
+		const stale = [
+			...sql.exec(`SELECT payload FROM scheduled_emails WHERE status = 'sending' AND updated_at < ?`, staleCutoff),
+		] as { payload: string }[];
 		sql.exec(
 			`UPDATE scheduled_emails SET status = 'failed', error = ?, updated_at = ? WHERE status = 'sending' AND updated_at < ?`,
 			"Interrupted while sending. Check Sent before sending it again.",
 			now.toISOString(),
-			new Date(now.getTime() - 5 * 60 * 1000).toISOString(),
+			staleCutoff,
 		);
+		for (const row of stale) {
+			try {
+				const parsed = JSON.parse(row.payload) as { attachments?: ScheduledAttachmentMeta[] };
+				const keys = (parsed.attachments ?? []).map((a) => a.key).filter((k) => typeof k === "string");
+				await deleteScheduledAttachments(this.env.BUCKET, keys).catch((e) => {
+					console.error("Could not delete attachments of an interrupted scheduled send:", (e as Error).message);
+				});
+			} catch {
+				// Malformed payload: nothing to clean up.
+			}
+		}
 		const due = [
 			...sql.exec(`SELECT id, payload FROM scheduled_emails WHERE status = 'pending' AND send_at <= ? ORDER BY send_at ASC LIMIT 20`, now.toISOString()),
 		] as { id: string; payload: string }[];
@@ -1203,15 +1223,31 @@ export class MailboxDO extends DurableObject<Env> {
 	 * caller can remove the blobs from R2. The schema is re-applied afterwards so
 	 * the same address can be created again.
 	 */
-	async purgeAll(): Promise<{ email_id: string; id: string; filename: string }[]> {
+	async purgeAll(): Promise<{
+		attachments: { email_id: string; id: string; filename: string }[];
+		/** R2 keys of attachments held by pending/failed scheduled sends. */
+		scheduledAttachmentKeys: string[];
+	}> {
 		this.#notify("all");
+		const sql = this.ctx.storage.sql;
 		const attachments = [
-			...this.ctx.storage.sql.exec(`SELECT email_id, id, filename FROM attachments`),
+			...sql.exec(`SELECT email_id, id, filename FROM attachments`),
 		] as unknown as { email_id: string; id: string; filename: string }[];
+		const scheduledAttachmentKeys: string[] = [];
+		for (const row of [...sql.exec(`SELECT payload FROM scheduled_emails`)] as { payload: string }[]) {
+			try {
+				const parsed = JSON.parse(row.payload) as { attachments?: ScheduledAttachmentMeta[] };
+				for (const att of parsed.attachments ?? []) {
+					if (typeof att?.key === "string") scheduledAttachmentKeys.push(att.key);
+				}
+			} catch {
+				// Malformed scheduled payload: nothing to clean up.
+			}
+		}
 		await this.ctx.storage.deleteAll();
 		applyMigrations(this.ctx.storage.sql, mailboxMigrations, this.ctx.storage);
 		this.#fts = this.#setupFts();
-		return attachments;
+		return { attachments, scheduledAttachmentKeys };
 	}
 
 	// ── Labels ─────────────────────────────────────────────────────
