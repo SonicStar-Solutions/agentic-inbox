@@ -767,8 +767,8 @@ export class MailboxDO extends DurableObject<Env> {
 		return result;
 	}
 
-	async deleteFolder(id: string) {
-		this.#notify("all");
+	async deleteFolder(id: string, options: { silent?: boolean } = {}) {
+		if (!options.silent) this.#notify("all");
 		const folder = this.db
 			.select({ is_deletable: schema.folders.is_deletable })
 			.from(schema.folders)
