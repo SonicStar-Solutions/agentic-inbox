@@ -2,8 +2,22 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { Folders } from "../../shared/folders";
+
 /** Snooze folder id (hidden system folder) and validation helpers. */
 export const SNOOZE_FOLDER = "snoozed";
+
+/**
+ * The folder a snoozed email should return to: its stored original folder when that folder still
+ * exists (and is not the hidden snooze folder itself), otherwise Inbox.
+ */
+export function resolveSnoozeFolder(
+	originalFolderId: string | null | undefined,
+	folderExists: (folderId: string) => boolean,
+): string {
+	if (!originalFolderId || originalFolderId === SNOOZE_FOLDER) return Folders.INBOX;
+	return folderExists(originalFolderId) ? originalFolderId : Folders.INBOX;
+}
 
 export interface SnoozeSummary {
 	email_id: string;

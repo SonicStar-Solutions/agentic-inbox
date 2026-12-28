@@ -22,7 +22,7 @@ import type { EmailFull } from "../lib/schemas";
 import { attachLabels, labelIdFromName, MAX_LABELS, type Label, type LabelColor, type LabelWithCount } from "../lib/labels";
 import { buildBulkWhere, type BulkRequest } from "../lib/bulk";
 import { buildContacts, type Contact, type ContactSource } from "../lib/contacts";
-import { SNOOZE_FOLDER, type SnoozeSummary } from "../lib/snooze";
+import { resolveSnoozeFolder, SNOOZE_FOLDER, type SnoozeSummary } from "../lib/snooze";
 
 /**
  * SQL expression to normalize email subjects by stripping common
@@ -780,8 +780,10 @@ export class MailboxDO extends DurableObject<Env> {
 		}
 
 		// Deleting a folder must not delete its mail (the foreign key cascades):
-		// move the messages to Archive first (#89).
+		// move the messages to Archive first (#89). Snoozed mail that came from this folder
+		// is also repointed to Archive so restoring it never targets a deleted folder.
 		this.ctx.storage.sql.exec(`UPDATE emails SET folder_id = ? WHERE folder_id = ?`, Folders.ARCHIVE, id);
+		this.ctx.storage.sql.exec(`UPDATE snoozed_emails SET original_folder_id = ? WHERE original_folder_id = ?`, Folders.ARCHIVE, id);
 
 		this.db
 			.delete(schema.folders)
@@ -1144,7 +1146,9 @@ export class MailboxDO extends DurableObject<Env> {
 			| { email_id: string; original_folder_id: string }
 			| undefined;
 		if (!row) return false;
-		const folder = row.original_folder_id && row.original_folder_id !== SNOOZE_FOLDER ? row.original_folder_id : Folders.INBOX;
+		const folder = resolveSnoozeFolder(row.original_folder_id, (folderId) =>
+			[...sql.exec(`SELECT 1 FROM folders WHERE id = ?`, folderId)].length > 0,
+		);
 		sql.exec(`UPDATE emails SET folder_id = ?, read = 0 WHERE id = ?`, folder, emailId);
 		sql.exec(`DELETE FROM snoozed_emails WHERE email_id = ?`, emailId);
 		this.#notify("emails");
@@ -1180,7 +1184,9 @@ export class MailboxDO extends DurableObject<Env> {
 		] as { email_id: string; original_folder_id: string }[];
 		if (due.length === 0) return;
 		for (const { email_id, original_folder_id } of due) {
-			const folder = original_folder_id && original_folder_id !== SNOOZE_FOLDER ? original_folder_id : Folders.INBOX;
+			const folder = resolveSnoozeFolder(original_folder_id, (folderId) =>
+				[...sql.exec(`SELECT 1 FROM folders WHERE id = ?`, folderId)].length > 0,
+			);
 			sql.exec(`UPDATE emails SET folder_id = ?, read = 0 WHERE id = ?`, folder, email_id);
 			sql.exec(`DELETE FROM snoozed_emails WHERE email_id = ?`, email_id);
 		}
@@ -1300,7 +1306,7 @@ export class MailboxDO extends DurableObject<Env> {
 			...this.ctx.storage.sql.exec(
 				`SELECT l.id, l.name, l.color,
 				        (SELECT COUNT(*) FROM email_labels el JOIN emails e ON e.id = el.email_id
-				          WHERE el.label_id = l.id AND e.folder_id != 'trash') AS count
+				          WHERE el.label_id = l.id AND e.folder_id NOT IN ('trash', 'snoozed')) AS count
 				 FROM labels l ORDER BY l.name COLLATE NOCASE ASC`,
 			),
 		] as any[];
