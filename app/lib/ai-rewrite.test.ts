@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+	applyRewriteIfUnchanged,
 	applyRewriteToBody,
 	composeBodyToPlainText,
 	draftTextForRewrite,
@@ -78,5 +79,20 @@ describe("draftTextForRewrite / applyRewriteToBody", () => {
 	it("leaves the body alone when the rewrite is empty", () => {
 		const body = `<p>Hello</p>${quote}`;
 		expect(applyRewriteToBody(body, "   ")).toBe(body);
+	});
+
+	it("intentionally converts inline formatting to plain-text paragraphs", () => {
+		// Documented behaviour: rewrite works on the editable text only. Bold/link markup in the
+		// editable part is not preserved; signature/quote suffix blocks still are.
+		const body = `<p>Hello <strong>Bob</strong>, see <a href="https://docs.example.com">the doc</a>.</p>${quote}`;
+		expect(draftTextForRewrite(body)).toBe("Hello Bob, see the doc.");
+		expect(applyRewriteToBody(body, "Hi Bob, see the doc.")).toBe(`<p>Hi Bob, see the doc.</p>${quote}`);
+	});
+
+	it("refuses to apply when the draft changed while the rewrite was in flight", () => {
+		const captured = "<p>Hello Bob</p>";
+		const edited = "<p>Hello Bob, one more thing</p>";
+		expect(applyRewriteIfUnchanged(captured, captured, "Hi Bob.")).toBe("<p>Hi Bob.</p>");
+		expect(applyRewriteIfUnchanged(edited, captured, "Hi Bob.")).toBeNull();
 	});
 });

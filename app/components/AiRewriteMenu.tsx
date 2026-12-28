@@ -7,7 +7,7 @@ import { SparkleIcon } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-	applyRewriteToBody,
+	applyRewriteIfUnchanged,
 	draftTextForRewrite,
 	REWRITE_OPTIONS,
 	type RewriteTone,
@@ -38,6 +38,11 @@ export default function AiRewriteMenu({ mailboxId, body, disabled, onApply }: Ai
 	const [rewriting, setRewriting] = useState<RewriteTone | null>(null);
 	const ref = useRef<HTMLDivElement>(null);
 	const text = useMemo(() => draftTextForRewrite(body), [body]);
+	// Latest draft HTML, so a rewrite that finishes after the user kept typing can detect it.
+	const latestBodyRef = useRef(body);
+	useEffect(() => {
+		latestBodyRef.current = body;
+	}, [body]);
 	const enabled = config?.features?.aiAgent === true;
 
 	useEffect(() => {
@@ -58,10 +63,19 @@ export default function AiRewriteMenu({ mailboxId, body, disabled, onApply }: Ai
 		if (!mailboxId || !text || rewriting) return;
 		setOpen(false);
 		setRewriting(tone);
+		const capturedBody = body;
+		const capturedText = text;
 		try {
-			const { rewritten } = await api.rewriteCompose(mailboxId, text, tone);
-			const nextBody = applyRewriteToBody(body, rewritten ?? "");
-			if (nextBody === body) throw new Error("The rewrite came back empty.");
+			const { rewritten } = await api.rewriteCompose(mailboxId, capturedText, tone);
+			const nextBody = applyRewriteIfUnchanged(latestBodyRef.current, capturedBody, rewritten ?? "");
+			if (nextBody === null) {
+				toastManager.add({
+					title: "The draft changed while it was being rewritten. Nothing was replaced.",
+					variant: "error",
+				});
+				return;
+			}
+			if (nextBody === capturedBody) throw new Error("The rewrite came back empty.");
 			onApply(nextBody);
 		} catch (err) {
 			toastManager.add({

@@ -97,7 +97,13 @@ export function plainTextToComposeHtml(text: string): string {
 		.join("");
 }
 
-/** The user-authored text that would be sent to the rewrite endpoint. */
+/**
+ * The user-authored text that would be sent to the rewrite endpoint.
+ *
+ * This intentionally works on plain text: inline editor formatting (bold, links, lists, ...)
+ * is not preserved when a draft is rewritten. The result comes back as plain-text paragraphs;
+ * signatures, forwarded blocks and quoted replies are split off and kept untouched.
+ */
 export function draftTextForRewrite(body: string): string {
 	return composeBodyToPlainText(splitComposeBody(body).editableHtml);
 }
@@ -107,4 +113,17 @@ export function applyRewriteToBody(body: string, rewritten: string): string {
 	const replacement = plainTextToComposeHtml(rewritten);
 	if (!replacement) return body;
 	return `${replacement}${splitComposeBody(body).suffixHtml}`;
+}
+
+/**
+ * Apply a rewrite only if the draft is still exactly what was sent to the model. Returns null
+ * when the draft was edited while the rewrite was in flight, so those edits are never overwritten.
+ */
+export function applyRewriteIfUnchanged(
+	currentBody: string,
+	capturedBody: string,
+	rewritten: string,
+): string | null {
+	if (currentBody !== capturedBody) return null;
+	return applyRewriteToBody(currentBody, rewritten);
 }
