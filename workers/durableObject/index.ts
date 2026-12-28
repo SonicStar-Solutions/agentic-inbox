@@ -1164,7 +1164,7 @@ export class MailboxDO extends DurableObject<Env> {
 
 		const { messageId, outgoingMessageId } = generateMessageId(fromDomain);
 		const delivery = await deliverRaw(
-			this.env.EMAIL,
+			this.env,
 			{
 				to,
 				cc,
