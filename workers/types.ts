@@ -8,4 +8,10 @@ export interface Env extends Cloudflare.Env {
 	TEAM_DOMAIN: string;
 	/** Optional comma-separated IMAP ports the importer may connect to (default 993,143). */
 	IMPORT_ALLOWED_PORTS?: string;
+	/** Set to "false" or "0" to disable the AI agent and auto-draft. Default on. */
+	ENABLE_AI_AGENT?: string | boolean;
+	/** Set to "false" or "0" to disable the MCP server at /mcp. Default on. */
+	ENABLE_MCP?: string | boolean;
+	/** Version string reported by GET /api/v1/config. Defaults to "0.0.0-dev". */
+	APP_VERSION?: string;
 }

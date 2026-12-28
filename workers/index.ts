@@ -44,6 +44,7 @@ import {
 import { Folders } from "../shared/folders";
 import type { Env } from "./types";
 import { requireMailbox, type MailboxContext } from "./lib/mailbox";
+import { getAppFeatures, getAppVersion, isAgentEnabled } from "./lib/features";
 
 type AppContext = Context<MailboxContext>;
 
@@ -120,7 +121,12 @@ app.use("/api/v1/mailboxes/:mailboxId/*", requireMailbox);
 app.get("/api/v1/config", (c) => {
 	const domains = parseDomains(c.env.DOMAINS);
 	const emailAddresses = c.env.EMAIL_ADDRESSES ?? [];
-	return c.json({ domains, emailAddresses });
+	return c.json({
+		domains,
+		emailAddresses,
+		features: getAppFeatures(c.env),
+		version: getAppVersion(c.env),
+	});
 });
 
 // -- Mailboxes ------------------------------------------------------
@@ -665,6 +671,10 @@ async function receiveEmail(event: InboundEmailEvent, env: Env, ctx: ExecutionCo
 	const mailboxSettings = await readMailboxSettings(env.BUCKET, mailboxId);
 	if (!isAutoDraftEnabled(mailboxSettings)) {
 		console.log(`Auto-draft disabled for ${mailboxId}; skipping agent trigger.`);
+		return;
+	}
+	if (!isAgentEnabled(env)) {
+		console.log(`AI agent disabled; skipping auto-draft trigger for ${mailboxId}.`);
 		return;
 	}
 

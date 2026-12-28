@@ -34,6 +34,29 @@ describe("auto-draft trigger (#57)", () => {
 		expect(agentCalls[0].body).toMatchObject({ mailboxId: "alice@example.com", subject: "Hello" });
 	});
 
+	it("skips the agent when ENABLE_AI_AGENT is false, but still stores the mail", async () => {
+		const { env, agentCalls, stubs } = makeFakeEnv();
+		env.ENABLE_AI_AGENT = "false";
+		const { ctx, flush } = fakeExecutionCtx();
+		await receiveEmail(rawEmailEvent(basic, "alice@example.com") as any, env, ctx);
+		await flush();
+
+		expect(getAgentByName).not.toHaveBeenCalled();
+		expect(agentCalls).toHaveLength(0);
+		expect(stubs["alice@example.com"].rows).toHaveLength(1);
+	});
+
+	it("skips the agent when the AI binding is missing", async () => {
+		const { env, agentCalls } = makeFakeEnv();
+		env.AI = undefined;
+		const { ctx, flush } = fakeExecutionCtx();
+		await receiveEmail(rawEmailEvent(basic, "alice@example.com") as any, env, ctx);
+		await flush();
+
+		expect(getAgentByName).not.toHaveBeenCalled();
+		expect(agentCalls).toHaveLength(0);
+	});
+
 	it("logs a failed trigger without failing the inbound delivery", async () => {
 		const { env, stubs } = makeFakeEnv();
 		vi.mocked(getAgentByName).mockRejectedValueOnce(new Error("boom"));

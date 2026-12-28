@@ -104,6 +104,8 @@ export function makeFakeEnv(opts: {
 	const env: any = {
 		DOMAINS: "example.com",
 		EMAIL_ADDRESSES: opts.emailAddresses ?? [],
+		AI: {},
+		EMAIL_MCP: {},
 		BUCKET: {
 			async head(key: string) {
 				const m = key.match(/^mailboxes\/(.+)\.json$/);
