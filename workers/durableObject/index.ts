@@ -32,6 +32,7 @@ import { attachLabels, labelIdFromName, MAX_LABELS, type Label, type LabelColor,
 import { buildBulkWhere, type BulkRequest } from "../lib/bulk";
 import { buildContacts, type Contact, type ContactSource } from "../lib/contacts";
 import { resolveSnoozeFolder, SNOOZE_FOLDER, type SnoozeSummary } from "../lib/snooze";
+import { ensureIdempotencySchema, IDEMPOTENCY_TTL_MS, type IdempotencyClaim } from "../lib/idempotency";
 
 /**
  * SQL expression to normalize email subjects by stripping common
@@ -1044,15 +1045,29 @@ export class MailboxDO extends DurableObject<Env> {
 
 	// ── Scheduled sends ("send later") ─────────────────────────────
 
-	async scheduleEmail(item: {
-		id: string;
-		mailboxId: string;
-		request: ScheduleRequest;
-		sendAt: string;
-		attachments?: ScheduledAttachmentMeta[];
-	}): Promise<string> {
-		this.#notify("scheduled");
-		this.ctx.storage.sql.exec(
+	async scheduleEmail(
+		item: {
+			id: string;
+			mailboxId: string;
+			request: ScheduleRequest;
+			sendAt: string;
+			attachments?: ScheduledAttachmentMeta[];
+		},
+		options: { silent?: boolean } = {},
+	): Promise<string> {
+		const sql = this.ctx.storage.sql;
+		// Arm the alarm BEFORE inserting the row. If setAlarm fails, nothing was stored, the
+		// idempotency claim is released, and a retry inserts exactly one schedule. If the insert
+		// fails after arming, the early alarm simply fires, finds nothing due, and re-arms.
+		const existing = [...sql.exec(`SELECT MIN(send_at) AS next FROM scheduled_emails WHERE status = 'pending'`)][0] as
+			| { next: string | null }
+			| undefined;
+		const times = [existing?.next, item.sendAt]
+			.filter((t): t is string => !!t)
+			.map((t) => new Date(t).getTime())
+			.filter((n) => !Number.isNaN(n));
+		await this.ctx.storage.setAlarm(Math.max(Math.min(...times), Date.now() + 1000));
+		sql.exec(
 			`INSERT INTO scheduled_emails (id, kind, original_email_id, payload, send_at, status, updated_at)
 			 VALUES (?, ?, ?, ?, ?, 'pending', ?)`,
 			item.id,
@@ -1062,7 +1077,7 @@ export class MailboxDO extends DurableObject<Env> {
 			item.sendAt,
 			new Date().toISOString(),
 		);
-		await this.#armAlarm();
+		if (!options.silent) this.#notify("scheduled");
 		return item.id;
 	}
 
@@ -1691,6 +1706,58 @@ export class MailboxDO extends DurableObject<Env> {
 			if (created) return id;
 		}
 		throw new Error(`Could not create folder "${wanted}"`);
+	}
+
+	// ── Idempotency keys (send / reply / forward / schedule) ────────────
+
+	/**
+	 * Claim an idempotency key for this mailbox. Keys live 24h. Concurrent
+	 * duplicates see "in-progress"; a completed request replays its response;
+	 * the same key with a different request fingerprint is a conflict.
+	 */
+	async claimIdempotencyKey(key: string, requestHash: string, now: Date = new Date()): Promise<IdempotencyClaim> {
+		const sql = this.ctx.storage.sql;
+		ensureIdempotencySchema(sql as any);
+		sql.exec(`DELETE FROM idempotency_keys WHERE created_at < ?`, new Date(now.getTime() - IDEMPOTENCY_TTL_MS).toISOString());
+		const existing = [
+			...sql.exec(`SELECT request_hash, status, body FROM idempotency_keys WHERE key = ?`, key),
+		][0] as { request_hash: string; status: number | null; body: string | null } | undefined;
+		if (existing) {
+			if (existing.request_hash !== requestHash) return { state: "conflict" };
+			if (existing.status === null || existing.status === undefined) return { state: "in-progress" };
+			return { state: "replay", status: existing.status, body: existing.body ?? "" };
+		}
+		// The claim token is an immutable generation id: even if this key expires and is
+		// reclaimed with an identical request hash, the old request cannot touch the new claim.
+		const token = crypto.randomUUID();
+		sql.exec(
+			`INSERT INTO idempotency_keys (key, request_hash, claim_token, status, body, created_at) VALUES (?, ?, ?, NULL, NULL, ?)`,
+			key,
+			requestHash,
+			token,
+			now.toISOString(),
+		);
+		return { state: "new", token };
+	}
+
+	/** Store the result only for the exact claim generation (key + claim token). */
+	async completeIdempotencyKey(key: string, claimToken: string, status: number, body: string): Promise<void> {
+		this.ctx.storage.sql.exec(
+			`UPDATE idempotency_keys SET status = ?, body = ? WHERE key = ? AND claim_token = ?`,
+			status,
+			body,
+			key,
+			claimToken,
+		);
+	}
+
+	/** Drop our still-pending claim after a failed attempt so the client can retry. */
+	async releaseIdempotencyKey(key: string, claimToken: string): Promise<void> {
+		this.ctx.storage.sql.exec(
+			`DELETE FROM idempotency_keys WHERE key = ? AND claim_token = ? AND status IS NULL`,
+			key,
+			claimToken,
+		);
 	}
 
 	async createEmail(

@@ -40,6 +40,7 @@ import { isAutoDraftEnabled, readMailboxSettings, validateAgentSettings } from "
 import { resolveReceivedDate } from "./lib/received-date";
 import { logRateLimitHit } from "./lib/rate-limit";
 import { validateSnoozeUntil } from "./lib/snooze";
+import { withIdempotency } from "./lib/idempotency";
 import { readDomainSettings, resolveRetentionDays, validateRetentionDays } from "./lib/retention";
 import { findOverlongSearchTerm, MAX_SEARCH_TERM_LENGTH } from "./lib/search";
 import { handleReplyEmail, handleForwardEmail } from "./routes/reply-forward";
@@ -296,7 +297,8 @@ app.get("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 	return c.json(emails);
 });
 
-app.post("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
+app.post("/api/v1/mailboxes/:mailboxId/emails", (c: AppContext) =>
+	withIdempotency(c, async () => {
 	const mailboxId = c.req.param("mailboxId")!;
 	const parsed = await parseJsonBody(c, SendEmailRequestSchema);
 	if (!parsed.ok) return parsed.response;
@@ -353,7 +355,8 @@ app.post("/api/v1/mailboxes/:mailboxId/emails", async (c: AppContext) => {
 		console.error("Sent email delivered but could not be stored:", (e as Error).message);
 	}
 	return c.json({ id: messageId, status: "sent" }, 202);
-});
+	}),
+);
 
 async function saveDraft(
 	c: AppContext,
@@ -432,7 +435,8 @@ app.post("/api/v1/mailboxes/:mailboxId/emails/bulk", async (c: AppContext) => {
 
 // -- Scheduled sends ("send later") -----------------------------------
 
-app.post("/api/v1/mailboxes/:mailboxId/emails/schedule", async (c: AppContext) => {
+app.post("/api/v1/mailboxes/:mailboxId/emails/schedule", (c: AppContext) =>
+	withIdempotency(c, async () => {
 	const mailboxId = c.req.param("mailboxId")!;
 	const parsed = await parseJsonBody(c, ScheduleRequestSchema);
 	if (!parsed.ok) return parsed.response;
@@ -471,7 +475,8 @@ app.post("/api/v1/mailboxes/:mailboxId/emails/schedule", async (c: AppContext) =
 		throw e;
 	}
 	return c.json({ id, status: "scheduled", send_at: when.iso }, 201);
-});
+	}),
+);
 
 app.get("/api/v1/mailboxes/:mailboxId/scheduled", async (c: AppContext) => {
 	return c.json({ scheduled: await (c.var.mailboxStub as any).listScheduled() });
@@ -544,8 +549,12 @@ app.delete("/api/v1/mailboxes/:mailboxId/snoozed/:emailId", async (c: AppContext
 
 // -- Reply / Forward ------------------------------------------------
 
-app.post("/api/v1/mailboxes/:mailboxId/emails/:id/reply", handleReplyEmail);
-app.post("/api/v1/mailboxes/:mailboxId/emails/:id/forward", handleForwardEmail);
+app.post("/api/v1/mailboxes/:mailboxId/emails/:id/reply", (c: AppContext) =>
+	withIdempotency(c, () => handleReplyEmail(c)),
+);
+app.post("/api/v1/mailboxes/:mailboxId/emails/:id/forward", (c: AppContext) =>
+	withIdempotency(c, () => handleForwardEmail(c)),
+);
 
 // -- AI compose rewrite ----------------------------------------------
 

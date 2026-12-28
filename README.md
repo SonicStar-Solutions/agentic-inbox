@@ -127,6 +127,8 @@ curl -H "$H1" -H "$H2" -H "Content-Type: application/json"   -d '{"to":"you@exam
 
 A rejected send returns `502` with the provider error, and a rate-limited one returns `429`. The `/mcp` endpoint accepts the same headers. As with the web app, a valid token can reach every mailbox.
 
+`POST .../emails`, `.../reply`, `.../forward` and `.../emails/schedule` accept an optional `Idempotency-Key` header. A retry with the same key and body within 24 hours returns the original response instead of sending again; reusing a key with a different request returns `409`, and a duplicate that arrives while the first request is still in progress also returns `409`.
+
 ### Aliases and sending later
 
 - **Aliases:** add extra addresses in Settings, on one of your `DOMAINS`. Also route each alias to this Worker in Email Routing (a catch-all rule already does). Mail to an alias lands in the owning mailbox, and the composer gets a From picker.
