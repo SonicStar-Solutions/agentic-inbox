@@ -7,10 +7,13 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
 	composeFromGroups,
 	defaultComposeMailbox,
+	domainCanCompose,
+	domainComposeError,
 	isDomainComposePicker,
 	lastUsedMailbox,
 	mailboxForFrom,
 	rememberMailbox,
+	shouldHoldDomainComposeInit,
 } from "./compose-target";
 
 const boxes = [
@@ -99,5 +102,39 @@ describe("isDomainComposePicker", () => {
 		expect(isDomainComposePicker({ mode: "forward" }, "example.com", undefined)).toBe(false);
 		expect(isDomainComposePicker({ mode: "new", draftEmail: { id: "draft-1" } }, "example.com", undefined)).toBe(false);
 		expect(isDomainComposePicker({ mode: "new" }, "example.com", "draft-1")).toBe(false);
+	});
+});
+
+describe("domainCanCompose", () => {
+	it("stays enabled while the mailbox list is unknown (loading or failed)", () => {
+		expect(domainCanCompose(undefined, "example.com")).toBe(true);
+	});
+
+	it("is enabled when the domain has a mailbox and disabled only for a loaded, empty domain", () => {
+		expect(domainCanCompose(boxes, "Example.com")).toBe(true);
+		expect(domainCanCompose(boxes, "nowhere.test")).toBe(false);
+		expect(domainCanCompose([], "example.com")).toBe(false);
+	});
+});
+
+describe("shouldHoldDomainComposeInit", () => {
+	it("holds only while the domain list is loading and no target mailbox is known", () => {
+		expect(shouldHoldDomainComposeInit({ isDomainNewCompose: true, hasTargetMailbox: false, listLoading: true })).toBe(true);
+		expect(shouldHoldDomainComposeInit({ isDomainNewCompose: true, hasTargetMailbox: true, listLoading: true })).toBe(false);
+		expect(shouldHoldDomainComposeInit({ isDomainNewCompose: true, hasTargetMailbox: false, listLoading: false })).toBe(false);
+		expect(shouldHoldDomainComposeInit({ isDomainNewCompose: false, hasTargetMailbox: false, listLoading: true })).toBe(false);
+	});
+});
+
+describe("domainComposeError", () => {
+	it("is silent while loading, when a target mailbox exists, or outside domain new compose", () => {
+		expect(domainComposeError({ isDomainNewCompose: true, hasTargetMailbox: false, listLoading: true, listFailed: false })).toBeNull();
+		expect(domainComposeError({ isDomainNewCompose: true, hasTargetMailbox: true, listLoading: false, listFailed: true })).toBeNull();
+		expect(domainComposeError({ isDomainNewCompose: false, hasTargetMailbox: false, listLoading: false, listFailed: true })).toBeNull();
+	});
+
+	it("reports a load failure or an empty domain once the list has settled", () => {
+		expect(domainComposeError({ isDomainNewCompose: true, hasTargetMailbox: false, listLoading: false, listFailed: true })).toMatch(/could not load/i);
+		expect(domainComposeError({ isDomainNewCompose: true, hasTargetMailbox: false, listLoading: false, listFailed: false })).toMatch(/no mailboxes/i);
 	});
 });

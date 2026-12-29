@@ -4,13 +4,11 @@
 
 import { Button } from "@cloudflare/kumo";
 import { CaretLeftIcon, PencilSimpleIcon, TrayIcon } from "@phosphor-icons/react";
-import { useMemo } from "react";
 import { useNavigate } from "react-router";
 import { FOLDER_ICONS, FolderLink, SYSTEM_FOLDER_LINKS } from "~/components/FolderLink";
 import { useUIStore } from "~/hooks/useUIStore";
-import { mailboxesInDomain } from "~/lib/mailbox-groups";
 import { useDomainFolders } from "~/queries/domainInbox";
-import { useMailboxes } from "~/queries/mailboxes";
+import { useHasDomainMailboxes } from "~/queries/mailboxes";
 
 /**
  * Sidebar for the domain-wide "All inboxes" view: system folders only, with unread counts summed
@@ -21,11 +19,8 @@ export default function DomainSidebar({ domain }: { domain: string }) {
 	const closeSidebar = useUIStore((s) => s.closeSidebar);
 	const startCompose = useUIStore((s) => s.startCompose);
 	const { data: folders = [] } = useDomainFolders(domain);
-	const { data: mailboxes = [] } = useMailboxes();
-	const hasMailboxes = useMemo(
-		() => mailboxesInDomain(mailboxes, domain).length > 0,
-		[mailboxes, domain],
-	);
+	// Enabled while the mailbox list is loading or failed; disabled only for a loaded empty domain.
+	const hasMailboxes = useHasDomainMailboxes(domain);
 
 	// The folders endpoint omits folders that have no unread rows at all, so the links come from the
 	// static list and only the counts are looked up in the response.

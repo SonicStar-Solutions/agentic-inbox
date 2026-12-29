@@ -21,13 +21,15 @@ import { pendingSends } from "~/lib/pending-send";
 import {
 	composeFromGroups,
 	defaultComposeMailbox,
+	domainComposeError,
 	isDomainComposePicker,
 	mailboxForFrom,
 	rememberMailbox,
+	shouldHoldDomainComposeInit,
 } from "~/lib/compose-target";
 import { useScheduleEmail } from "~/queries/scheduled";
 import { useDeleteEmail, useForwardEmail, useReplyToEmail, useSaveDraft, useSendEmail } from "~/queries/emails";
-import { useDomainMailboxes, useMailbox } from "~/queries/mailboxes";
+import { useDomainMailboxesState, useMailbox } from "~/queries/mailboxes";
 import { useUIStore } from "~/hooks/useUIStore";
 
 function appendUniqueAddress(
@@ -213,7 +215,11 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	// picker locks on the first draft save.
 	const isDomainNewCompose =
 		Boolean(domain) && composeOptions.mode === "new" && !composeOptions.draftEmail?.id;
-	const domainMailboxes = useDomainMailboxes(domain, isDomainNewCompose);
+	const {
+		mailboxes: domainMailboxes,
+		listLoading: domainListLoading,
+		listFailed: domainListFailed,
+	} = useDomainMailboxesState(domain, isDomainNewCompose);
 	const isFromPicker = isDomainComposePicker(composeOptions, domain, savedDraftId);
 	const resolvedDomainMailbox = isDomainNewCompose
 		? mailboxForFrom(domainMailboxes, fromAddress)
@@ -278,8 +284,17 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	useEffect(() => {
 		if (lastInitializedOptionsRef.current === composeOptions) return;
 		// Domain new compose only needs its target mailbox chosen; settings/signature may still
-		// be loading (or fail), and must not keep the composer fields uninitialized.
-		if (isDomainNewCompose && !effectiveMailboxId) return;
+		// be loading (or fail), and must not keep the composer fields uninitialized. Only wait
+		// while the mailbox list itself is still loading; a failed or empty list initializes
+		// and is reported through visibleError.
+		if (
+			shouldHoldDomainComposeInit({
+				isDomainNewCompose,
+				hasTargetMailbox: Boolean(effectiveMailboxId),
+				listLoading: domainListLoading,
+			})
+		)
+			return;
 		lastInitializedOptionsRef.current = composeOptions;
 
 		const initialFields = buildInitialComposeFields(
@@ -307,7 +322,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 					? { mailboxId: effectiveMailboxId, initialBody: initialFields.body }
 					: null;
 		}
-	}, [composeOptions, currentMailbox, sigBlock, isDomainNewCompose, effectiveMailboxId]);
+	}, [composeOptions, currentMailbox, sigBlock, isDomainNewCompose, effectiveMailboxId, domainListLoading]);
 
 	// Switching From in domain scope swaps only the previous mailbox's exact signature block.
 	useEffect(() => {
@@ -464,7 +479,12 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		error ??
 		(mailboxLoadFailed && effectiveMailboxId && !currentMailbox
 			? "Could not load the selected mailbox. Pick another From address or try again."
-			: null);
+			: domainComposeError({
+					isDomainNewCompose,
+					hasTargetMailbox: Boolean(effectiveMailboxId),
+					listLoading: domainListLoading,
+					listFailed: domainListFailed,
+				}));
 
 	return { fromAddress, setFromAddress, fromOptions, fromGroups, isFromPicker, effectiveMailboxId, handleSchedule, canSchedule: composeOptions.mode !== "forward", to, setTo, cc, setCc, bcc, setBcc, showCcBcc, setShowCcBcc, subject, setSubject, body, setBody, error: visibleError, setError, isSavingDraft, isSending, formTitle, handleSaveDraft, handleSend, closeCompose, closePanel };
 }

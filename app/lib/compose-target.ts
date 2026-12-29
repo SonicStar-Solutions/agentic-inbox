@@ -122,3 +122,45 @@ export function isDomainComposePicker(
 	if (savedDraftId) return false;
 	return true;
 }
+
+/**
+ * Whether compose may be offered for [domain]. `mailboxes` is undefined while the mailbox list is
+ * loading or after it failed; that is unknown, not empty, so compose stays enabled and any load
+ * failure is reported by the composer itself. Only a loaded domain with no mailboxes disables it.
+ */
+export function domainCanCompose(
+	mailboxes: readonly { email: string }[] | undefined,
+	domain: string,
+): boolean {
+	if (!mailboxes) return true;
+	return mailboxesInDomain([...mailboxes], domain).length > 0;
+}
+
+/**
+ * Whether a domain new compose must wait before filling its fields: only while the domain's
+ * mailbox list is still loading and no target mailbox is known yet. Once the list has settled
+ * (loaded or failed) the composer initializes; a missing mailbox is shown as an error.
+ */
+export function shouldHoldDomainComposeInit(options: {
+	isDomainNewCompose: boolean;
+	hasTargetMailbox: boolean;
+	listLoading: boolean;
+}): boolean {
+	return options.isDomainNewCompose && !options.hasTargetMailbox && options.listLoading;
+}
+
+/**
+ * Error for a domain new compose that still has no target mailbox once the mailbox list has
+ * settled: the list request failed, or the domain has no mailboxes to send from.
+ */
+export function domainComposeError(options: {
+	isDomainNewCompose: boolean;
+	hasTargetMailbox: boolean;
+	listLoading: boolean;
+	listFailed: boolean;
+}): string | null {
+	if (!options.isDomainNewCompose || options.hasTargetMailbox || options.listLoading) return null;
+	return options.listFailed
+		? "Could not load the mailboxes for this domain. Close the composer and try again."
+		: "This domain has no mailboxes to send from.";
+}
