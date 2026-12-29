@@ -53,6 +53,7 @@ export default function DomainEmailListRoute() {
 		isFetchingNextPage,
 		isError: isListError,
 		error: listError,
+		isFetchNextPageError,
 		hasNextPage,
 		fetchNextPage,
 		refetch: refetchList,
@@ -198,7 +199,7 @@ export default function DomainEmailListRoute() {
 	// eagerly loading page 2 would silently end the single-page 30s poll (D2). The
 	// "Load more" button stays available regardless.
 	useEffect(() => {
-		if (!hasScrolled || !hasNextPage || isFetchingNextPage || isListError) return;
+		if (!hasScrolled || !hasNextPage || isFetchingNextPage || isListError || isFetchNextPageError) return;
 		const sentinel = sentinelRef.current;
 		const root = scrollRef.current;
 		if (!sentinel || !root) return;
@@ -213,7 +214,7 @@ export default function DomainEmailListRoute() {
 		);
 		observer.observe(sentinel);
 		return () => observer.disconnect();
-	}, [hasScrolled, hasNextPage, isFetchingNextPage, isListError, fetchNextPage]);
+	}, [hasScrolled, hasNextPage, isFetchingNextPage, isListError, isFetchNextPageError, fetchNextPage]);
 
 	return (
 		<MailboxSplitView
@@ -317,7 +318,23 @@ export default function DomainEmailListRoute() {
 							</section>
 						))}
 						<div className="flex flex-col items-center gap-2 py-4">
-							{hasNextPage ? (
+							{isFetchNextPageError ? (
+								<div role="alert" className="flex flex-col items-center gap-2 px-6 text-center">
+									<p className="text-sm text-kumo-destructive">
+										{listError instanceof Error && listError.message
+											? listError.message
+											: "Couldn't load more conversations."}
+									</p>
+									<Button
+										variant="secondary"
+										size="sm"
+										onClick={() => fetchNextPage()}
+										loading={isFetchingNextPage}
+									>
+										Try again
+									</Button>
+								</div>
+							) : hasNextPage ? (
 								<Button variant="secondary" size="sm" onClick={() => fetchNextPage()} loading={isFetchingNextPage}>
 									Load more
 								</Button>

@@ -32,6 +32,7 @@ export default function DomainSearchRoute() {
 		isFetchingNextPage,
 		isError: isSearchError,
 		error: searchError,
+		isFetchNextPageError,
 		hasNextPage,
 		fetchNextPage,
 		refetch,
@@ -71,7 +72,7 @@ export default function DomainSearchRoute() {
 	// page 2 would spend a second request before anyone asked. The "Load more" button
 	// stays available regardless.
 	useEffect(() => {
-		if (searchChanged || !hasScrolled || !hasNextPage || isFetchingNextPage || isSearchError) return;
+		if (searchChanged || !hasScrolled || !hasNextPage || isFetchingNextPage || isSearchError || isFetchNextPageError) return;
 		const sentinel = sentinelRef.current;
 		const root = scrollRef.current;
 		if (!sentinel || !root) return;
@@ -86,7 +87,7 @@ export default function DomainSearchRoute() {
 		);
 		observer.observe(sentinel);
 		return () => observer.disconnect();
-	}, [searchChanged, hasScrolled, hasNextPage, isFetchingNextPage, isSearchError, fetchNextPage]);
+	}, [searchChanged, hasScrolled, hasNextPage, isFetchingNextPage, isSearchError, isFetchNextPageError, fetchNextPage]);
 
 	const showHeaderCount = !isLoading && !(isSearchError && results.length === 0);
 
@@ -179,7 +180,23 @@ export default function DomainSearchRoute() {
 								))}
 							</div>
 							<div className="flex flex-col items-center gap-2 py-4">
-								{hasNextPage ? (
+								{isFetchNextPageError ? (
+									<div role="alert" className="flex flex-col items-center gap-2 px-6 text-center">
+										<p className="text-sm text-kumo-destructive">
+											{searchError instanceof Error && searchError.message
+												? searchError.message
+												: "Couldn't load more results."}
+										</p>
+										<Button
+											variant="secondary"
+											size="sm"
+											onClick={() => fetchNextPage()}
+											loading={isFetchingNextPage}
+										>
+											Try again
+										</Button>
+									</div>
+								) : hasNextPage ? (
 									<Button
 										variant="secondary"
 										size="sm"
