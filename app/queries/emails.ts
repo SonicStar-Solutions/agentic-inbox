@@ -7,7 +7,7 @@ import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tansta
 import { domainKeysForScope } from "~/lib/live";
 import { domainOf } from "~/lib/mailbox-groups";
 import api from "~/services/api";
-import type { BulkRequestBody } from "~/lib/bulk";
+import { type BulkAction, type BulkRequestBody, buildBulkRequest, groupRowsByMailbox } from "~/lib/bulk";
 import type { Email } from "~/types";
 import { queryKeys } from "./keys";
 
@@ -295,5 +295,65 @@ export function useBulkAction() {
 		mutationFn: ({ mailboxId, request }: { mailboxId: string; request: BulkRequestBody }) =>
 			api.bulkEmails(mailboxId, request),
 		onSuccess: (_data, { mailboxId }) => invalidate(mailboxId),
+	});
+}
+
+export interface DomainBulkVariables {
+	action: BulkAction;
+	/** Selected rows from the merged list; each carries its owning `mailboxId`. */
+	rows: Email[];
+	/** Folder the rows are listed in (used for threaded bulk requests). */
+	folder: string;
+	folderId?: string;
+	labelId?: string;
+}
+
+export interface DomainBulkOutcome {
+	/** Rows the action was attempted on. */
+	total: number;
+	/** Rows whose mailbox request succeeded. */
+	updated: number;
+	/** Rows whose mailbox request failed, so the caller can keep them selected. */
+	failedRows: Email[];
+	/** Error from the first failed mailbox request, if any. */
+	firstError: unknown;
+}
+
+/**
+ * Bulk action across a domain's merged list: one `bulkEmails` request per owning mailbox,
+ * fanned out with `Promise.allSettled`, then `invalidateEmailData` runs for every mailbox
+ * involved. That helper also invalidates the domain's `domainEmails` / `domainFolders` /
+ * `domainSearch` keys via `domainKeysForScope`, so the merged list refreshes itself.
+ * Per-mailbox failures come back in `failedRows` instead of rejecting, so the caller can
+ * report partial/all failures itself. `handlesOwnError` keeps the global MutationErrorToasts
+ * from stacking one toast per failed mailbox on top of that summary.
+ */
+export function useDomainBulkAction() {
+	const qc = useQueryClient();
+	return useMutation({
+		meta: { handlesOwnError: true },
+		mutationFn: async ({ action, rows, folder, folderId, labelId }: DomainBulkVariables): Promise<DomainBulkOutcome> => {
+			const groups = [...groupRowsByMailbox(rows).entries()];
+			const results = await Promise.allSettled(
+				groups.map(([mailboxId, groupRows]) => {
+					if (!mailboxId) return Promise.reject(new Error("Conversation is missing its mailbox"));
+					return api.bulkEmails(mailboxId, buildBulkRequest(action, groupRows, folder, folderId, labelId));
+				}),
+			);
+			const failedRows: Email[] = [];
+			let updated = 0;
+			let firstError: unknown;
+			results.forEach((result, i) => {
+				const [mailboxId, groupRows] = groups[i];
+				if (result.status === "fulfilled") {
+					updated += groupRows.length;
+				} else {
+					failedRows.push(...groupRows);
+					if (firstError === undefined) firstError = result.reason;
+				}
+				if (mailboxId) invalidateEmailData(qc, mailboxId);
+			});
+			return { total: rows.length, updated, failedRows, firstError };
+		},
 	});
 }

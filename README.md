@@ -76,6 +76,16 @@ npm run dev
 1. Set your domain in `wrangler.jsonc`
 2. Create an R2 bucket named `agentic-inbox`: `wrangler r2 bucket create agentic-inbox`
 
+### Seeding local mail
+
+Local development has no inbound mail path: sending stores only the sender's Sent copy, so a merged inbox needs seeded messages. With `npm run dev` running and 2–3 mailboxes already created on one domain, run:
+
+```bash
+node scripts/seed-dev-mail.mjs --domain example.com --count 36
+```
+
+The script posts generated RFC 822 messages to `POST /api/v1/dev/inbound`, a route registered only in the Vite dev server (`import.meta.env.DEV`) that calls the normal inbound handler (`receiveEmail`); it is not present in production builds. The seeded mail spans the domain's mailboxes, dates, threads, attachments and read/starred state for trying `/domain/:domain/emails/inbox`. Use `--help` for options.
+
 ### Deploy
 
 ```bash
