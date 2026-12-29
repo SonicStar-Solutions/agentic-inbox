@@ -91,6 +91,19 @@ export function mailboxForFrom<T extends ComposeMailbox>(
 	);
 }
 
+/**
+ * The domain mailbox explicitly named by a restored/queued compose (undo or failed-send restore),
+ * matched case-insensitively; undefined when none is named or it is no longer in the domain.
+ */
+export function explicitDomainMailbox<T extends { email: string }>(
+	mailboxes: readonly T[],
+	mailboxId: string | undefined,
+): T | undefined {
+	const wanted = mailboxId?.trim().toLowerCase();
+	if (!wanted) return undefined;
+	return [...mailboxes].find((m) => m.email.toLowerCase() === wanted);
+}
+
 /** One optgroup per mailbox: the mailbox address plus its aliases. */
 export function composeFromGroups(mailboxes: readonly ComposeMailbox[]): ComposeFromGroup[] {
 	return mailboxes.map((m) => {

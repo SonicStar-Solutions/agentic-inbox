@@ -9,6 +9,7 @@ import {
 	defaultComposeMailbox,
 	domainCanCompose,
 	domainComposeError,
+	explicitDomainMailbox,
 	isDomainComposePicker,
 	lastUsedMailbox,
 	mailboxForFrom,
@@ -148,5 +149,13 @@ describe("pendingSignatureBody", () => {
 	it("returns null when the user edited the body or there is no signature", () => {
 		expect(pendingSignatureBody("my text", "", "<p><br></p>sig")).toBeNull();
 		expect(pendingSignatureBody("", "", "")).toBeNull();
+	});
+});
+
+describe("explicitDomainMailbox", () => {
+	it("finds the restored/queued mailbox case-insensitively and ignores a missing id", () => {
+		expect(explicitDomainMailbox(boxes, "GRACE@example.com")?.email).toBe("grace@example.com");
+		expect(explicitDomainMailbox(boxes, undefined)).toBeUndefined();
+		expect(explicitDomainMailbox(boxes, "nobody@example.com")).toBeUndefined();
 	});
 });

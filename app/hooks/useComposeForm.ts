@@ -22,6 +22,7 @@ import {
 	composeFromGroups,
 	defaultComposeMailbox,
 	domainComposeError,
+	explicitDomainMailbox as findExplicitDomainMailbox,
 	isDomainComposePicker,
 	mailboxForFrom,
 	pendingSignatureBody,
@@ -226,10 +227,12 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	const resolvedDomainMailbox = isDomainNewCompose
 		? mailboxForFrom(domainMailboxes, fromAddress)
 		: undefined;
-	const explicitDomainMailbox =
-		isDomainNewCompose && mailboxId
-			? domainMailboxes.find((m) => m.email.toLowerCase() === mailboxId.toLowerCase())
-			: undefined;
+	// A restored undo/failed send names its queued mailbox in composeOptions; the route in domain
+	// scope has no mailboxId, so the option wins over the hook argument.
+	const restoreMailboxId = composeOptions.mailboxId ?? mailboxId;
+	const explicitDomainMailbox = isDomainNewCompose
+		? findExplicitDomainMailbox(domainMailboxes, restoreMailboxId)
+		: undefined;
 	// In domain scope the effective mailbox follows the From selection (alias -> owning mailbox);
 	// restored new compose starts from the mailbox it was queued from. Everywhere else it is the
 	// owning/route mailbox as before.
@@ -264,12 +267,10 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	useEffect(() => {
 		if (!isDomainNewCompose || !domain || domainMailboxes.length === 0) return;
 		if (fromAddress && mailboxForFrom(domainMailboxes, fromAddress)) return;
-		const explicit = mailboxId
-			? domainMailboxes.find((m) => m.email.toLowerCase() === mailboxId.toLowerCase())
-			: undefined;
+		const explicit = findExplicitDomainMailbox(domainMailboxes, restoreMailboxId);
 		const next = explicit?.email ?? defaultComposeMailbox(domainMailboxes, domain);
 		if (next) setFromAddress(next);
-	}, [isDomainNewCompose, domain, domainMailboxes, fromAddress, mailboxId]);
+	}, [isDomainNewCompose, domain, domainMailboxes, fromAddress, restoreMailboxId]);
 
 	// Replying to mail that was sent to an alias defaults to answering from it.
 	useEffect(() => {
@@ -355,7 +356,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	}, [isDomainNewCompose, effectiveMailboxId, currentMailbox, sigBlock, composeOptions]);
 
 	const handleSaveDraft = async () => {
-		if (!effectiveMailboxId || isSending) return; setIsSavingDraft(true); setError(null);
+		if (!effectiveMailboxId) { setError("No mailbox selected."); return; }
+		if (isSending) return; setIsSavingDraft(true); setError(null);
 		try {
 			const saved = await saveDraftMutation.mutateAsync({ mailboxId: effectiveMailboxId, draft: {
 				to,
