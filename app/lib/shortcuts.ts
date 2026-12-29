@@ -90,3 +90,22 @@ export const GO_TO_CHORDS: Record<string, string> = {
 	"g t": "emails/trash",
 	"g l": "scheduled",
 };
+
+/** Which scope a go-to chord is running in: one mailbox, or a domain's merged view. */
+export interface GoToScope {
+	mailboxId?: string;
+	domain?: string;
+}
+
+/**
+ * Resolve a go-to destination to a route path, or null when it has no route in this scope.
+ * Mailbox scope serves every destination; domain scope serves only `emails/*` folders, so
+ * `scheduled` (per-mailbox) is a no-op there.
+ */
+export function goToPath(dest: string, scope: GoToScope): string | null {
+	if (scope.mailboxId) return `/mailbox/${scope.mailboxId}/${dest}`;
+	if (scope.domain) {
+		return dest.startsWith("emails/") ? `/domain/${scope.domain}/${dest}` : null;
+	}
+	return null;
+}

@@ -20,5 +20,10 @@ export default [
 		route("import", "routes/import.tsx"),
 		route("search", "routes/search-results.tsx"),
 	]),
+	route("domain/:domain", "routes/domain.tsx", [
+		index("routes/domain-index.tsx"),
+		route("emails/:folder", "routes/domain-email-list.tsx"),
+		route("search", "routes/domain-search.tsx"),
+	]),
 	route("*", "routes/not-found.tsx"),
 ] satisfies RouteConfig;

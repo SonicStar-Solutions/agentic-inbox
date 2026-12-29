@@ -4,7 +4,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { afterEach, describe, expect, it } from "vitest";
-import { ChordTracker, GO_TO_CHORDS, isTypingTarget, moveSelection, shouldHandleKey, SHORTCUT_DOCS } from "./shortcuts";
+import { ChordTracker, GO_TO_CHORDS, goToPath, isTypingTarget, moveSelection, shouldHandleKey, SHORTCUT_DOCS } from "./shortcuts";
 
 afterEach(() => {
 	document.body.innerHTML = "";
@@ -52,6 +52,27 @@ describe("ChordTracker", () => {
 		for (const d of SHORTCUT_DOCS.filter((x) => x.keys.length === 2)) {
 			expect(GO_TO_CHORDS[d.keys.join(" ")]).toBeTruthy();
 		}
+	});
+});
+
+describe("goToPath", () => {
+	it("passes every destination through in mailbox scope", () => {
+		for (const dest of Object.values(GO_TO_CHORDS)) {
+			expect(goToPath(dest, { mailboxId: "me@example.com" })).toBe(`/mailbox/me@example.com/${dest}`);
+		}
+		expect(goToPath("scheduled", { mailboxId: "me@example.com" })).toBe("/mailbox/me@example.com/scheduled");
+	});
+	it("accepts only emails/* destinations in domain scope", () => {
+		for (const [chord, dest] of Object.entries(GO_TO_CHORDS)) {
+			const expected = chord === "g l" ? null : `/domain/example.com/${dest}`;
+			expect(goToPath(dest, { domain: "example.com" })).toBe(expected);
+		}
+		expect(goToPath("emails/trash", { domain: "example.com" })).toBe("/domain/example.com/emails/trash");
+		expect(goToPath("scheduled", { domain: "example.com" })).toBeNull();
+	});
+	it("returns null with no scope", () => {
+		expect(goToPath("emails/inbox", {})).toBeNull();
+		expect(goToPath("emails/inbox", { mailboxId: "", domain: "" })).toBeNull();
 	});
 });
 

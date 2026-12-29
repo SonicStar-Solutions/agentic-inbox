@@ -5,11 +5,11 @@
 import { useEffect } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useUIStore } from "~/hooks/useUIStore";
-import { ChordTracker, GO_TO_CHORDS, shouldHandleKey } from "~/lib/shortcuts";
+import { ChordTracker, GO_TO_CHORDS, goToPath, shouldHandleKey } from "~/lib/shortcuts";
 
-/** Shortcuts that work anywhere in a mailbox: compose, search, help, close, go-to (#89). */
+/** Shortcuts that work anywhere in a mailbox or All inboxes: compose, search, help, close, go-to (#89). */
 export function useGlobalShortcuts() {
-	const { mailboxId } = useParams<{ mailboxId: string }>();
+	const { mailboxId, domain } = useParams<{ mailboxId: string; domain: string }>();
 	const navigate = useNavigate();
 	const startCompose = useUIStore((s) => s.startCompose);
 	const closePanel = useUIStore((s) => s.closePanel);
@@ -23,9 +23,10 @@ export function useGlobalShortcuts() {
 			const chord = chords.feed(e.key, Date.now());
 			if (chord) {
 				const dest = GO_TO_CHORDS[chord];
-				if (dest && mailboxId) {
+				const path = dest ? goToPath(dest, { mailboxId, domain }) : null;
+				if (path) {
 					e.preventDefault();
-					navigate(`/mailbox/${mailboxId}/${dest}`);
+					navigate(path);
 				}
 				return;
 			}
@@ -33,6 +34,8 @@ export function useGlobalShortcuts() {
 
 			switch (e.key) {
 				case "c":
+					// No compose in All inboxes until Phase 8.
+					if (domain) break;
 					e.preventDefault();
 					startCompose();
 					break;
@@ -58,5 +61,5 @@ export function useGlobalShortcuts() {
 		};
 		document.addEventListener("keydown", onKey);
 		return () => document.removeEventListener("keydown", onKey);
-	}, [mailboxId, navigate, startCompose, closePanel, toggleShortcuts]);
+	}, [mailboxId, domain, navigate, startCompose, closePanel, toggleShortcuts]);
 }
