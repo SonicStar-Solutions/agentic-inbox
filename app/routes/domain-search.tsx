@@ -44,15 +44,19 @@ export default function DomainSearchRoute() {
 	const totalCount = searchData?.pages[0]?.totalCount ?? 0;
 	const isPanelOpen = selectedEmailId !== null || isComposing;
 
-	// On domain or query change, close the pane and re-arm the scroll gate.
+	// On domain or query change, close the pane, reset the scroll container to the top,
+	// and re-arm the scroll gate. The rendered gate also checks `searchChanged`, so the
+	// sentinel cannot auto-load for the stale query before this effect commits.
 	const searchKey = useMemo(() => `${domain ?? ""}::${urlQuery}`, [domain, urlQuery]);
 	const prevSearchKeyRef = useRef(searchKey);
+	const searchChanged = prevSearchKeyRef.current !== searchKey;
 	useEffect(() => {
-		if (prevSearchKeyRef.current === searchKey) return;
+		if (!searchChanged) return;
 		prevSearchKeyRef.current = searchKey;
+		if (scrollRef.current) scrollRef.current.scrollTop = 0;
 		setHasScrolled(false);
 		closePanel();
-	}, [closePanel, searchKey]);
+	}, [closePanel, searchChanged, searchKey]);
 
 	const handleRowClick = (email: Email) => {
 		selectEmail(email.id, email.mailboxId);
@@ -67,7 +71,7 @@ export default function DomainSearchRoute() {
 	// page 2 would spend a second request before anyone asked. The "Load more" button
 	// stays available regardless.
 	useEffect(() => {
-		if (!hasScrolled || !hasNextPage || isFetchingNextPage || isSearchError) return;
+		if (searchChanged || !hasScrolled || !hasNextPage || isFetchingNextPage || isSearchError) return;
 		const sentinel = sentinelRef.current;
 		const root = scrollRef.current;
 		if (!sentinel || !root) return;
@@ -82,7 +86,7 @@ export default function DomainSearchRoute() {
 		);
 		observer.observe(sentinel);
 		return () => observer.disconnect();
-	}, [hasScrolled, hasNextPage, isFetchingNextPage, isSearchError, fetchNextPage]);
+	}, [searchChanged, hasScrolled, hasNextPage, isFetchingNextPage, isSearchError, fetchNextPage]);
 
 	const showHeaderCount = !isLoading && !(isSearchError && results.length === 0);
 
@@ -114,10 +118,13 @@ export default function DomainSearchRoute() {
 					</div>
 				</div>
 				<div
+					key={searchKey}
 					ref={scrollRef}
 					className="flex-1 overflow-y-auto"
-					onScroll={() => {
-						if (!hasScrolled) setHasScrolled(true);
+					onScroll={(event) => {
+						// Ignore scroll events caused by content clamping back to the top (e.g. while
+						// the next query loads); only a real downward scroll arms the auto-load gate.
+						if (!hasScrolled && event.currentTarget.scrollTop > 0) setHasScrolled(true);
 					}}
 				>
 					{isLoading ? (
