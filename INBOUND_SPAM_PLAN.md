@@ -220,7 +220,7 @@ deviate in these places, on purpose:
 
 ## Phase 1 — Storage, migration and MailboxDO spam state
 
-**Branch:** `feature/spam-classification-p1-storage-do` → PR into `feature/spam-classification`
+**Branch:** `task/spam-classification-p1-storage-do` → PR into `feature/spam-classification`
 **Depends on:** nothing. Lands first.
 
 **Files**
@@ -328,7 +328,7 @@ deviate in these places, on purpose:
 
 ## Phase 2 — Spam classifier, model config and feature flag
 
-**Branch:** `feature/spam-classification-p2-classifier-flags` → PR into `feature/spam-classification`
+**Branch:** `task/spam-classification-p2-classifier-flags` → PR into `feature/spam-classification`
 **Depends on:** Phase 1 (for the branch order; no code dependency — can be reviewed in parallel).
 
 **Files**
@@ -453,7 +453,7 @@ deviate in these places, on purpose:
 
 ## Phase 3 — Inbound classification pipeline and spam endpoint
 
-**Branch:** `feature/spam-classification-p3-inbound-endpoint` → PR into `feature/spam-classification`
+**Branch:** `task/spam-classification-p3-inbound-endpoint` → PR into `feature/spam-classification`
 **Depends on:** Phase 1 (`setEmailSpam`, `is_spam` column/createEmail) and Phase 2 (`classifySpam`,
 `isSpamClassificationEnabled`, model).
 
@@ -584,7 +584,7 @@ deviate in these places, on purpose:
 
 ## Phase 4 — Web client: Spam folder, Mark as spam / Not spam action and banner
 
-**Branch:** `feature/spam-classification-p4-web-ui` → PR into `feature/spam-classification`
+**Branch:** `task/spam-classification-p4-web-ui` → PR into `feature/spam-classification`
 **Depends on:** Phase 3 (endpoint + response shape, `is_spam` in API responses).
 
 **Files**
@@ -772,10 +772,10 @@ merges `feature/spam-classification` → `main` and closes #26.
 
 | Phase | Branch | PR target | Depends on |
 |---|---|---|---|
-| 1 — Storage, migration, MailboxDO spam state | `feature/spam-classification-p1-storage-do` | `feature/spam-classification` | — |
-| 2 — Spam classifier, model config, feature flag | `feature/spam-classification-p2-classifier-flags` | `feature/spam-classification` | — (order after 1) |
-| 3 — Inbound classification + spam endpoint | `feature/spam-classification-p3-inbound-endpoint` | `feature/spam-classification` | 1, 2 |
-| 4 — Web Spam folder, action, banner | `feature/spam-classification-p4-web-ui` | `feature/spam-classification` | 3 |
+| 1 — Storage, migration, MailboxDO spam state | `task/spam-classification-p1-storage-do` | `feature/spam-classification` | — |
+| 2 — Spam classifier, model config, feature flag | `task/spam-classification-p2-classifier-flags` | `feature/spam-classification` | — (order after 1) |
+| 3 — Inbound classification + spam endpoint | `task/spam-classification-p3-inbound-endpoint` | `feature/spam-classification` | 1, 2 |
+| 4 — Web Spam folder, action, banner | `task/spam-classification-p4-web-ui` | `feature/spam-classification` | 3 |
 
 Land phases 1 → 2 → 3 → 4 in order; cut each phase branch from the current
 `feature/spam-classification` tip when work starts (or rebase on it if earlier phases landed).
