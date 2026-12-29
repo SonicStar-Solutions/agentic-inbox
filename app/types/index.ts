@@ -49,6 +49,8 @@ export interface Label {
 
 export interface Email {
 	id: string;
+	/** Owning mailbox (== its address); present in domain lists, stamped client-side in mailbox lists. */
+	mailboxId?: string;
 	thread_id?: string | null;
 	folder_id?: string | null;
 	subject: string;
@@ -79,6 +81,13 @@ export interface Email {
 	participants?: string;
 	needs_reply?: boolean;
 	has_draft?: boolean;
+}
+
+/** One page of a domain-wide email list or search (cursor-paginated). */
+export interface DomainEmailPage {
+	emails: Email[];
+	totalCount: number;
+	nextCursor: string | null;
 }
 
 export interface Attachment {

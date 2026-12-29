@@ -3,7 +3,9 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { domainKeysForScope } from "~/lib/live";
+import { domainOf } from "~/lib/mailbox-groups";
 import api from "~/services/api";
 import type { BulkRequestBody } from "~/lib/bulk";
 import type { Email } from "~/types";
@@ -37,11 +39,11 @@ export function useEmails(
 				| Email[];
 			if (data && typeof data === "object" && "emails" in data) {
 				return {
-					emails: (data as EmailListResponse).emails ?? [],
+					emails: ((data as EmailListResponse).emails ?? []).map((e) => ({ ...e, mailboxId: mailboxId! })),
 					totalCount: (data as EmailListResponse).totalCount ?? 0,
 				};
 			}
-			const arr = Array.isArray(data) ? data : [];
+			const arr = (Array.isArray(data) ? data : []).map((e) => ({ ...e, mailboxId: mailboxId! }));
 			return { emails: arr, totalCount: arr.length };
 		},
 		enabled: !!mailboxId && (options?.enabled ?? true),
@@ -95,15 +97,23 @@ export function useThreadReplies(
 
 // ---------- Mutations ----------
 
+/** Invalidate the mailbox caches and the domain-wide caches of the mailbox's domain. */
+function invalidateEmailData(qc: QueryClient, mailboxId: string) {
+	qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
+	qc.invalidateQueries({
+		queryKey: queryKeys.folders.list(mailboxId),
+	});
+	const domain = domainOf(mailboxId);
+	if (!domain) return;
+	for (const queryKey of domainKeysForScope("emails", domain)) {
+		qc.invalidateQueries({ queryKey });
+	}
+}
+
 /** Invalidate both the email list and folder counts after any email mutation. */
 function useInvalidateEmailData() {
 	const qc = useQueryClient();
-	return (mailboxId: string) => {
-		qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
-		qc.invalidateQueries({
-			queryKey: queryKeys.folders.list(mailboxId),
-		});
-	};
+	return (mailboxId: string) => invalidateEmailData(qc, mailboxId);
 }
 
 export function useSendEmail() {
@@ -182,10 +192,7 @@ export function useUpdateEmail() {
 		},
 		onSettled: (_data, _err, { mailboxId }) => {
 			// Always refetch to ensure server truth
-			qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
-			qc.invalidateQueries({
-				queryKey: queryKeys.folders.list(mailboxId),
-			});
+			invalidateEmailData(qc, mailboxId);
 		},
 	});
 }
@@ -199,10 +206,7 @@ export function useMarkThreadRead() {
 		}: { mailboxId: string; threadId: string }) =>
 			api.markThreadRead(mailboxId, threadId),
 		onSuccess: (_data, { mailboxId }) => {
-			qc.invalidateQueries({ queryKey: ["emails", mailboxId] });
-			qc.invalidateQueries({
-				queryKey: queryKeys.folders.list(mailboxId),
-			});
+			invalidateEmailData(qc, mailboxId);
 		},
 	});
 }

@@ -38,3 +38,19 @@ export function buildBulkRequest(
 	}
 	return { action, ids, thread_ids: threadIds, ...(threadIds.length ? { folder } : {}), ...(folderId ? { folderId } : {}), ...(labelId ? { labelId } : {}) };
 }
+
+/**
+ * Group selected rows by owning mailbox so a bulk action can be sent as one
+ * request per mailbox. Rows without a mailboxId fall back to the "" key.
+ * Mailbox groups and rows within each group keep their original order.
+ */
+export function groupRowsByMailbox(rows: Email[]): Map<string, Email[]> {
+	const groups = new Map<string, Email[]>();
+	for (const row of rows) {
+		const key = row.mailboxId ?? "";
+		const list = groups.get(key);
+		if (list) list.push(row);
+		else groups.set(key, [row]);
+	}
+	return groups;
+}

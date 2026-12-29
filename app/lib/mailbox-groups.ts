@@ -2,6 +2,9 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
+import { Folders } from "shared/folders";
+import type { Folder } from "~/types";
+
 /** Groups the mailbox picker by domain, as in the Airmail mailbox screen. */
 
 export interface MailboxGroup<T> {
@@ -13,6 +16,18 @@ export interface MailboxGroup<T> {
 export function domainOf(email: string): string {
 	const at = email.lastIndexOf("@");
 	return at >= 0 ? email.slice(at + 1).toLowerCase() : "";
+}
+
+/** The mailboxes whose address is on [domain] (case-insensitive), keeping list order. */
+export function mailboxesInDomain<T extends { email: string }>(mailboxes: T[], domain: string): T[] {
+	const wanted = domain.toLowerCase();
+	if (!wanted) return [];
+	return mailboxes.filter((m) => domainOf(m.email) === wanted);
+}
+
+/** The domain's Inbox unread count, or 0 when the folder list has no Inbox. */
+export function inboxUnread(folders: Folder[]): number {
+	return folders.find((f) => f.id === Folders.INBOX)?.unreadCount ?? 0;
 }
 
 /**
