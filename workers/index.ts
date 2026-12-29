@@ -175,6 +175,36 @@ app.get("/api/v1/domains/:domain/emails", handleDomainEmails);
 app.get("/api/v1/domains/:domain/search", handleDomainSearch);
 app.get("/api/v1/domains/:domain/folders", handleDomainFolders);
 
+// -- Dev-only inbound seeding ---------------------------------------
+// Local dev has no inbound mail path, so scripts/seed-dev-mail.mjs drives receiveEmail
+// through this route. Registered only in the Vite dev server: `import.meta.env.DEV` is
+// replaced with false in production builds, so the route never exists there.
+if (import.meta.env.DEV) {
+	const DevInboundBody = z.object({
+		to: z.string().email(),
+		from: z.string().email(),
+		raw: z.string().min(1).max(25 * 1024 * 1024),
+	});
+	app.post("/api/v1/dev/inbound", async (c) => {
+		const parsed = await parseJsonBody(c, DevInboundBody);
+		if (!parsed.ok) return parsed.response;
+		const { to, from, raw } = parsed.data;
+		const bytes = new TextEncoder().encode(raw);
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(bytes);
+				controller.close();
+			},
+		});
+		try {
+			await receiveEmail({ raw: stream, rawSize: bytes.byteLength, to, from }, c.env, c.executionCtx as unknown as ExecutionContext);
+		} catch (e) {
+			return c.json({ error: e instanceof Error ? e.message : "Failed to process inbound email" }, 400);
+		}
+		return c.json({ ok: true });
+	});
+}
+
 // -- Domain settings (defaults every mailbox on the domain inherits) -
 
 app.get("/api/v1/domains/:domain/settings", async (c) => {
