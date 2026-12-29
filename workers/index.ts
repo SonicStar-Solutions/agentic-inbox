@@ -177,9 +177,10 @@ app.get("/api/v1/domains/:domain/folders", handleDomainFolders);
 
 // -- Dev-only inbound seeding ---------------------------------------
 // Local dev has no inbound mail path, so scripts/seed-dev-mail.mjs drives receiveEmail
-// through this route. Registered only in the Vite dev server: `import.meta.env.DEV` is
-// replaced with false in production builds, so the route never exists there.
-if (import.meta.env.DEV) {
+// through this route. Register it only for the Vite dev server: `import.meta.env.DEV` is
+// also true under Vitest (mode "test"), so the mode check keeps the route out of test
+// runs, and production builds replace DEV with false so it never exists there.
+if (import.meta.env.DEV && import.meta.env.MODE === "development") {
 	const DevInboundBody = z.object({
 		to: z.string().email(),
 		from: z.string().email(),

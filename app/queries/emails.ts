@@ -321,10 +321,12 @@ export interface DomainBulkOutcome {
 
 /**
  * Bulk action across a domain's merged list: one `bulkEmails` request per owning mailbox,
- * fanned out with `Promise.allSettled`, then the shared invalidation runs for every mailbox
- * involved. Per-mailbox failures come back in `failedRows` instead of rejecting, so the
- * caller can report partial/all failures itself. `handlesOwnError` keeps the global
- * MutationErrorToasts from stacking one toast per failed mailbox on top of that summary.
+ * fanned out with `Promise.allSettled`, then `invalidateEmailData` runs for every mailbox
+ * involved. That helper also invalidates the domain's `domainEmails` / `domainFolders` /
+ * `domainSearch` keys via `domainKeysForScope`, so the merged list refreshes itself.
+ * Per-mailbox failures come back in `failedRows` instead of rejecting, so the caller can
+ * report partial/all failures itself. `handlesOwnError` keeps the global MutationErrorToasts
+ * from stacking one toast per failed mailbox on top of that summary.
  */
 export function useDomainBulkAction() {
 	const qc = useQueryClient();
