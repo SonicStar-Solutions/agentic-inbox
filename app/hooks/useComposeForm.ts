@@ -285,6 +285,8 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			const base = composeOptions.draftEmail;
 			startCompose({
 				...composeOptions,
+				// closePanel already cleared the selection, so carry the mailbox explicitly
+				mailboxId,
 				draftEmail: {
 					...(base ?? { id: "", sender: currentMailbox.email, date: new Date().toISOString(), read: true, starred: false }),
 					recipient: to, cc, bcc, subject, body,

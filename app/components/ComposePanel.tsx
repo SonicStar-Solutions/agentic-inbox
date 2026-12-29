@@ -15,10 +15,13 @@ import ScheduleSendMenu from "./ScheduleSendMenu";
 import RichTextEditor from "./RichTextEditor";
 
 export default function ComposePanel() {
-	const { mailboxId, folder } = useParams<{
+	const { mailboxId: routeMailboxId, folder } = useParams<{
 		mailboxId: string;
 		folder: string;
 	}>();
+	const selectedMailboxId = useUIStore((s) => s.selectedMailboxId);
+	// The owning mailbox of the selected conversation wins over the route's mailbox
+	const mailboxId = selectedMailboxId ?? routeMailboxId;
 
 	const {
 		to,
