@@ -15,9 +15,10 @@ import ScheduleSendMenu from "./ScheduleSendMenu";
 import RichTextEditor from "./RichTextEditor";
 
 export default function ComposePanel() {
-	const { mailboxId: routeMailboxId, folder } = useParams<{
+	const { mailboxId: routeMailboxId, folder, domain } = useParams<{
 		mailboxId: string;
 		folder: string;
+		domain: string;
 	}>();
 	const selectedMailboxId = useUIStore((s) => s.selectedMailboxId);
 	// The owning mailbox of the selected conversation wins over the route's mailbox
@@ -47,9 +48,12 @@ export default function ComposePanel() {
 		fromAddress,
 		setFromAddress,
 		fromOptions,
+		fromGroups,
+		isFromPicker,
+		effectiveMailboxId,
 		closeCompose,
 		closePanel,
-	} = useComposeForm(mailboxId, folder);
+	} = useComposeForm(mailboxId, folder, domain);
 
 	const composeOptions = useUIStore((s) => s.composeOptions);
 	// Remember what the AI rewrote so the user can undo it; any manual edit after
@@ -113,11 +117,21 @@ export default function ComposePanel() {
 									onChange={(e) => setFromAddress(e.target.value)}
 									className="h-8 flex-1 min-w-0 rounded-md border border-kumo-line bg-kumo-control px-2 text-sm text-kumo-default"
 								>
-									{fromOptions.map((addr) => (
-										<option key={addr} value={addr}>
-											{addr}
-										</option>
-									))}
+									{isFromPicker
+										? fromGroups.map((group) => (
+												<optgroup key={group.mailbox} label={group.label}>
+													{group.options.map((addr) => (
+														<option key={addr} value={addr}>
+															{addr}
+														</option>
+													))}
+												</optgroup>
+											))
+										: fromOptions.map((addr) => (
+												<option key={addr} value={addr}>
+													{addr}
+												</option>
+											))}
 								</select>
 							</div>
 						)}
@@ -128,7 +142,7 @@ export default function ComposePanel() {
 							</label>
 							<div className="flex-1 flex items-center gap-2 min-w-0">
 								<RecipientInput
-									mailboxId={mailboxId}
+									mailboxId={effectiveMailboxId}
 									placeholder="recipient@example.com"
 									value={to}
 									onChange={setTo}
@@ -154,7 +168,7 @@ export default function ComposePanel() {
 								</label>
 								<div className="flex-1">
 									<RecipientInput
-										mailboxId={mailboxId}
+										mailboxId={effectiveMailboxId}
 										value={cc}
 										onChange={setCc}
 										label="CC"
@@ -171,7 +185,7 @@ export default function ComposePanel() {
 								</label>
 								<div className="flex-1">
 									<RecipientInput
-										mailboxId={mailboxId}
+										mailboxId={effectiveMailboxId}
 										value={bcc}
 										onChange={setBcc}
 										label="BCC"
@@ -227,7 +241,7 @@ export default function ComposePanel() {
 								Discard
 							</Button>
 							<AiRewriteMenu
-								mailboxId={mailboxId}
+								mailboxId={effectiveMailboxId}
 								body={body}
 								disabled={isSavingDraft || isSending}
 								onApply={handleRewriteApplied}

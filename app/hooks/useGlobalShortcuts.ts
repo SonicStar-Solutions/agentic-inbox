@@ -8,7 +8,7 @@ import { useUIStore } from "~/hooks/useUIStore";
 import { ChordTracker, GO_TO_CHORDS, goToPath, shouldHandleKey } from "~/lib/shortcuts";
 
 /** Shortcuts that work anywhere in a mailbox or All inboxes: compose, search, help, close, go-to (#89). */
-export function useGlobalShortcuts() {
+export function useGlobalShortcuts({ canCompose = true }: { canCompose?: boolean } = {}) {
 	const { mailboxId, domain } = useParams<{ mailboxId: string; domain: string }>();
 	const navigate = useNavigate();
 	const startCompose = useUIStore((s) => s.startCompose);
@@ -34,8 +34,8 @@ export function useGlobalShortcuts() {
 
 			switch (e.key) {
 				case "c":
-					// No compose in All inboxes until Phase 8.
-					if (domain) break;
+					// Domain scope: disabled when the domain has no mailboxes to send from.
+					if (!canCompose) break;
 					e.preventDefault();
 					startCompose();
 					break;
@@ -61,5 +61,5 @@ export function useGlobalShortcuts() {
 		};
 		document.addEventListener("keydown", onKey);
 		return () => document.removeEventListener("keydown", onKey);
-	}, [mailboxId, domain, navigate, startCompose, closePanel, toggleShortcuts]);
+	}, [mailboxId, domain, navigate, startCompose, closePanel, toggleShortcuts, canCompose]);
 }

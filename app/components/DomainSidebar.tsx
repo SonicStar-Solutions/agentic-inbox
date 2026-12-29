@@ -2,20 +2,30 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { CaretLeftIcon, TrayIcon } from "@phosphor-icons/react";
+import { Button } from "@cloudflare/kumo";
+import { CaretLeftIcon, PencilSimpleIcon, TrayIcon } from "@phosphor-icons/react";
+import { useMemo } from "react";
 import { useNavigate } from "react-router";
 import { FOLDER_ICONS, FolderLink, SYSTEM_FOLDER_LINKS } from "~/components/FolderLink";
 import { useUIStore } from "~/hooks/useUIStore";
+import { mailboxesInDomain } from "~/lib/mailbox-groups";
 import { useDomainFolders } from "~/queries/domainInbox";
+import { useMailboxes } from "~/queries/mailboxes";
 
 /**
  * Sidebar for the domain-wide "All inboxes" view: system folders only, with unread counts summed
- * across the domain. No compose, custom folders, labels, scheduled, import or settings (v1).
+ * across the domain. No custom folders, labels, scheduled, import or settings (v1).
  */
 export default function DomainSidebar({ domain }: { domain: string }) {
 	const navigate = useNavigate();
 	const closeSidebar = useUIStore((s) => s.closeSidebar);
+	const startCompose = useUIStore((s) => s.startCompose);
 	const { data: folders = [] } = useDomainFolders(domain);
+	const { data: mailboxes = [] } = useMailboxes();
+	const hasMailboxes = useMemo(
+		() => mailboxesInDomain(mailboxes, domain).length > 0,
+		[mailboxes, domain],
+	);
 
 	// The folders endpoint omits folders that have no unread rows at all, so the links come from the
 	// static list and only the counts are looked up in the response.
@@ -58,8 +68,22 @@ export default function DomainSidebar({ domain }: { domain: string }) {
 				</div>
 			</div>
 
+			{/* Compose: disabled when the domain has no mailboxes to send from */}
+			<div className="px-3 py-3">
+				<Button
+					variant="primary"
+					icon={<PencilSimpleIcon size={16} />}
+					onClick={() => startCompose()}
+					disabled={!hasMailboxes}
+					title={!hasMailboxes ? "No mailboxes in this domain" : undefined}
+					className="w-full"
+				>
+					Compose
+				</Button>
+			</div>
+
 			{/* Navigation: system folders only */}
-			<nav className="flex-1 overflow-y-auto px-2 pt-3 space-y-0.5">
+			<nav className="flex-1 overflow-y-auto px-2 space-y-0.5">
 				{SYSTEM_FOLDER_LINKS.map((folder) => (
 					<FolderLink
 						key={folder.id}

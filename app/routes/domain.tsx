@@ -31,7 +31,7 @@ export default function DomainRoute() {
 	const prevDomainRef = useRef<string | undefined>(undefined);
 	const { isSidebarOpen, closeSidebar, closePanel } = useUIStore();
 
-	useGlobalShortcuts();
+	useGlobalShortcuts({ canCompose: mailboxIds.length > 0 });
 
 	const isBusy = useIsFetching() + useIsMutating() > 0;
 

@@ -13,12 +13,20 @@ import {
 	htmlToPlainText,
 	splitEmailList,
 	stripHtml,
+	swapSignatureBlock,
 	toEmailListValue,
 } from "~/lib/utils";
 import { pendingSends } from "~/lib/pending-send";
+import {
+	composeFromGroups,
+	defaultComposeMailbox,
+	isDomainComposePicker,
+	mailboxForFrom,
+	rememberMailbox,
+} from "~/lib/compose-target";
 import { useScheduleEmail } from "~/queries/scheduled";
 import { useDeleteEmail, useForwardEmail, useReplyToEmail, useSaveDraft, useSendEmail } from "~/queries/emails";
-import { useMailbox } from "~/queries/mailboxes";
+import { useDomainMailboxes, useMailbox } from "~/queries/mailboxes";
 import { useUIStore } from "~/hooks/useUIStore";
 
 function appendUniqueAddress(
@@ -165,10 +173,9 @@ function buildInitialComposeFields(
 	};
 }
 
-export function useComposeForm(mailboxId?: string, _folder?: string) {
+export function useComposeForm(mailboxId?: string, _folder?: string, domain?: string) {
 	const toastManager = useKumoToastManager();
 	const { composeOptions, closePanel, closeCompose, startCompose } = useUIStore();
-	const { data: currentMailbox } = useMailbox(mailboxId);
 	const sendEmailMutation = useSendEmail();
 	const saveDraftMutation = useSaveDraft();
 	const replyMutation = useReplyToEmail();
@@ -187,34 +194,87 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	const [isSavingDraft, setIsSavingDraft] = useState(false);
 	const [isSending, setIsSending] = useState(false);
 	const lastInitializedOptionsRef = useRef<typeof composeOptions | null>(null);
+	// Previous mailbox whose signature was inserted, so a From change can swap only that block.
+	const lastSignatureRef = useRef<{ mailboxId: string; sigBlock: string } | null>(null);
 	// The draft row's id once it exists on the server. A brand-new compose has none until the
 	// first save returns one; remembering it here makes every later save an in-place PUT.
 	const [savedDraftId, setSavedDraftId] = useState<string | undefined>(composeOptions.draftEmail?.id);
-	const isDraftEdit = !!composeOptions.draftEmail;
+	// A restored undo/failed send carries a synthetic draft with id ""; only a real saved draft
+	// (non-empty id) is a draft edit.
+	const isDraftEdit = Boolean(composeOptions.draftEmail?.id);
+
+	// Domain scope, brand-new message (a restored undo/failed send has a synthetic draft with an
+	// empty id, which is not a saved draft). This stays true for the session, including after the
+	// picker locks on the first draft save.
+	const isDomainNewCompose =
+		Boolean(domain) && composeOptions.mode === "new" && !composeOptions.draftEmail?.id;
+	const domainMailboxes = useDomainMailboxes(domain, isDomainNewCompose);
+	const isFromPicker = isDomainComposePicker(composeOptions, domain, savedDraftId);
+	const resolvedDomainMailbox = isDomainNewCompose
+		? mailboxForFrom(domainMailboxes, fromAddress)
+		: undefined;
+	const explicitDomainMailbox =
+		isDomainNewCompose && mailboxId
+			? domainMailboxes.find((m) => m.email.toLowerCase() === mailboxId.toLowerCase())
+			: undefined;
+	// In domain scope the effective mailbox follows the From selection (alias -> owning mailbox);
+	// restored new compose starts from the mailbox it was queued from. Everywhere else it is the
+	// owning/route mailbox as before.
+	const effectiveMailboxId = isDomainNewCompose
+		? (resolvedDomainMailbox?.email ??
+			explicitDomainMailbox?.email ??
+			defaultComposeMailbox(domainMailboxes, domain ?? ""))
+		: mailboxId;
+	const { data: currentMailbox } = useMailbox(effectiveMailboxId);
 
 	const formTitle = useMemo(() => {
 		if (isDraftEdit) return "Edit Draft";
 		switch (composeOptions.mode) { case "reply": return "Reply"; case "reply-all": return "Reply All"; case "forward": return "Forward"; default: return "New Message"; }
 	}, [composeOptions.mode, isDraftEdit]);
 
-	// "From" choices (#89): the mailbox itself plus its aliases.
-	const fromOptions = useMemo(
-		() => (currentMailbox ? [currentMailbox.email, ...(currentMailbox.settings?.aliases ?? [])] : []),
-		[currentMailbox],
+	// Domain All Inboxes picker: one optgroup per mailbox, each with its aliases.
+	const fromGroups = useMemo(
+		() => (isDomainNewCompose ? composeFromGroups(domainMailboxes) : []),
+		[isDomainNewCompose, domainMailboxes],
 	);
+	// "From" choices (#89): in the open picker every domain mailbox + alias; otherwise the
+	// effective mailbox itself plus its aliases.
+	const fromOptions = useMemo(() => {
+		if (isFromPicker) return fromGroups.flatMap((g) => g.options);
+		return currentMailbox
+			? [currentMailbox.email, ...(currentMailbox.settings?.aliases ?? [])]
+			: [];
+	}, [isFromPicker, fromGroups, currentMailbox]);
+
+	// New domain compose: default from the remembered/stale-safe mailbox, or the one a restored
+	// new compose was queued from. Preselect its primary address (never an alias).
+	useEffect(() => {
+		if (!isDomainNewCompose || !domain || domainMailboxes.length === 0) return;
+		if (fromAddress && mailboxForFrom(domainMailboxes, fromAddress)) return;
+		const explicit = mailboxId
+			? domainMailboxes.find((m) => m.email.toLowerCase() === mailboxId.toLowerCase())
+			: undefined;
+		const next = explicit?.email ?? defaultComposeMailbox(domainMailboxes, domain);
+		if (next) setFromAddress(next);
+	}, [isDomainNewCompose, domain, domainMailboxes, fromAddress, mailboxId]);
+
 	// Replying to mail that was sent to an alias defaults to answering from it.
 	useEffect(() => {
+		if (isDomainNewCompose) return;
 		if (!currentMailbox) return;
 		const original = composeOptions.originalEmail ?? composeOptions.draftEmail;
 		const addressedTo = [...splitEmailList(original?.recipient ?? ""), ...splitEmailList(original?.cc ?? "")].map((a) => a.toLowerCase());
 		const alias = (currentMailbox.settings?.aliases ?? []).find((a) => addressedTo.includes(a.toLowerCase()));
 		setFromAddress(alias && composeOptions.originalEmail ? alias : currentMailbox.email);
-	}, [composeOptions, currentMailbox]);
+	}, [isDomainNewCompose, composeOptions, currentMailbox]);
 
 	const sigBlock = useMemo(() => getSignatureBlock(currentMailbox?.settings), [currentMailbox]);
 
 	useEffect(() => {
 		if (lastInitializedOptionsRef.current === composeOptions) return;
+		// Domain new compose needs the default mailbox's settings loaded so its signature is in
+		// the initial body (and deterministic for the swap effect below).
+		if (isDomainNewCompose && (!effectiveMailboxId || !fromAddress || !currentMailbox)) return;
 		lastInitializedOptionsRef.current = composeOptions;
 
 		const initialFields = buildInitialComposeFields(
@@ -230,12 +290,30 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		setSubject(initialFields.subject);
 		setBody(initialFields.body);
 		setSavedDraftId(composeOptions.draftEmail?.id);
-	}, [composeOptions, currentMailbox?.email, sigBlock]);
+		lastSignatureRef.current = currentMailbox
+			? { mailboxId: currentMailbox.email, sigBlock }
+			: null;
+	}, [composeOptions, currentMailbox, sigBlock, isDomainNewCompose, effectiveMailboxId, fromAddress]);
+
+	// Switching From in domain scope swaps only the previous mailbox's exact signature block.
+	useEffect(() => {
+		if (!isDomainNewCompose || !effectiveMailboxId || !currentMailbox) return;
+		if (currentMailbox.email.toLowerCase() !== effectiveMailboxId.toLowerCase()) return;
+		if (lastInitializedOptionsRef.current !== composeOptions) return;
+		const previous = lastSignatureRef.current;
+		if (!previous) {
+			lastSignatureRef.current = { mailboxId: currentMailbox.email, sigBlock };
+			return;
+		}
+		if (previous.mailboxId.toLowerCase() === currentMailbox.email.toLowerCase()) return;
+		lastSignatureRef.current = { mailboxId: currentMailbox.email, sigBlock };
+		setBody((current) => swapSignatureBlock(current, previous.sigBlock, sigBlock));
+	}, [isDomainNewCompose, effectiveMailboxId, currentMailbox, sigBlock, composeOptions]);
 
 	const handleSaveDraft = async () => {
-		if (!mailboxId || isSending) return; setIsSavingDraft(true); setError(null);
+		if (!effectiveMailboxId || isSending) return; setIsSavingDraft(true); setError(null);
 		try {
-			const saved = await saveDraftMutation.mutateAsync({ mailboxId, draft: {
+			const saved = await saveDraftMutation.mutateAsync({ mailboxId: effectiveMailboxId, draft: {
 				to,
 				cc: cc || undefined,
 				bcc: bcc || undefined,
@@ -262,7 +340,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 
 	const handleSend = async (e: FormEvent, onClose: () => void) => {
 		e.preventDefault(); if (isSending) return; setError(null);
-		if (!currentMailbox || !mailboxId) { setError("No mailbox selected."); return; }
+		if (!currentMailbox || !effectiveMailboxId) { setError("No mailbox selected."); return; }
 		const toRecipients = splitEmailList(to);
 		if (toRecipients.length === 0) { setError("Add at least one recipient."); return; }
 		const ccRecipients = splitEmailList(cc); const bccRecipients = splitEmailList(bcc);
@@ -286,7 +364,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			startCompose({
 				...composeOptions,
 				// closePanel already cleared the selection, so carry the mailbox explicitly
-				mailboxId,
+				mailboxId: effectiveMailboxId,
 				draftEmail: {
 					...(base ?? { id: "", sender: currentMailbox.email, date: new Date().toISOString(), read: true, starred: false }),
 					recipient: to, cc, bcc, subject, body,
@@ -295,14 +373,15 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			if (restoreError) toastManager.add({ title: restoreError, variant: "error" });
 		};
 		const label = toRecipients.length === 1 ? `to ${toRecipients[0]}` : `to ${toRecipients.length} recipients`;
+		if (domain) rememberMailbox(domain, effectiveMailboxId);
 		pendingSends.queue(
 			label,
 			async () => {
 				try {
-					if ((mode === "reply" || mode === "reply-all") && originalId) await replyMutation.mutateAsync({ mailboxId, emailId: originalId, email: emailData });
-					else if (mode === "forward" && originalId) await forwardMutation.mutateAsync({ mailboxId, emailId: originalId, email: emailData });
-					else await sendEmailMutation.mutateAsync({ mailboxId, email: emailData });
-					if (draftId) deleteEmailMutation.mutate({ mailboxId, id: draftId });
+					if ((mode === "reply" || mode === "reply-all") && originalId) await replyMutation.mutateAsync({ mailboxId: effectiveMailboxId, emailId: originalId, email: emailData });
+					else if (mode === "forward" && originalId) await forwardMutation.mutateAsync({ mailboxId: effectiveMailboxId, emailId: originalId, email: emailData });
+					else await sendEmailMutation.mutateAsync({ mailboxId: effectiveMailboxId, email: emailData });
+					if (draftId) deleteEmailMutation.mutate({ mailboxId: effectiveMailboxId, id: draftId });
 					toastManager.add({ title: "Email sent!" });
 				} catch (err: unknown) {
 					restore((err instanceof Error ? err.message : null) || "Failed to send email.");
@@ -316,7 +395,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	/** Send later (#89): the server sends it at the chosen time, even with the browser closed. */
 	const handleSchedule = async (when: Date, onClose: () => void) => {
 		if (isSending) return; setError(null);
-		if (!currentMailbox || !mailboxId) { setError("No mailbox selected."); return; }
+		if (!currentMailbox || !effectiveMailboxId) { setError("No mailbox selected."); return; }
 		const toRecipients = splitEmailList(to);
 		if (toRecipients.length === 0) { setError("Add at least one recipient."); return; }
 		if (!subject.trim()) { setError("Add a subject."); return; }
@@ -335,11 +414,12 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		setIsSending(true);
 		try {
 			await scheduleMutation.mutateAsync({
-				mailboxId,
+				mailboxId: effectiveMailboxId,
 				request: { kind: isReply ? "reply" : "compose", ...(isReply ? { originalEmailId: originalId } : {}), send_at: when.toISOString(), email },
 			});
+			if (domain) rememberMailbox(domain, effectiveMailboxId);
 			const draftId = savedDraftId;
-			if (draftId) deleteEmailMutation.mutate({ mailboxId, id: draftId });
+			if (draftId) deleteEmailMutation.mutate({ mailboxId: effectiveMailboxId, id: draftId });
 			toastManager.add({ title: `Scheduled for ${when.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` });
 			onClose();
 		} catch (err: unknown) {
@@ -348,5 +428,5 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		} finally { setIsSending(false); }
 	};
 
-	return { fromAddress, setFromAddress, fromOptions, handleSchedule, canSchedule: composeOptions.mode !== "forward", to, setTo, cc, setCc, bcc, setBcc, showCcBcc, setShowCcBcc, subject, setSubject, body, setBody, error, setError, isSavingDraft, isSending, formTitle, handleSaveDraft, handleSend, closeCompose, closePanel };
+	return { fromAddress, setFromAddress, fromOptions, fromGroups, isFromPicker, effectiveMailboxId, handleSchedule, canSchedule: composeOptions.mode !== "forward", to, setTo, cc, setCc, bcc, setBcc, showCcBcc, setShowCcBcc, subject, setSubject, body, setBody, error, setError, isSavingDraft, isSending, formTitle, handleSaveDraft, handleSend, closeCompose, closePanel };
 }

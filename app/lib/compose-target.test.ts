@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+// Copyright (c) 2026 SonicStar Solutions Inc.
+// Licensed under the Apache 2.0 license found in the LICENSE file or at:
+//     https://opensource.org/licenses/Apache-2.0
+
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+	composeFromGroups,
+	defaultComposeMailbox,
+	isDomainComposePicker,
+	lastUsedMailbox,
+	mailboxForFrom,
+	rememberMailbox,
+} from "./compose-target";
+
+const boxes = [
+	{ email: "ada@example.com", name: "Ada", settings: { fromName: "Ada L", aliases: ["hello@example.com", "hi@example.com"] } },
+	{ email: "grace@example.com", name: "grace@example.com", fromName: "Grace" },
+	{ email: "other@elsewhere.test" },
+];
+
+describe("compose-target storage", () => {
+	beforeEach(() => localStorage.clear());
+
+	it("round-trips the last-used mailbox under a lowercased domain key", () => {
+		expect(lastUsedMailbox("Example.COM")).toBeNull();
+		rememberMailbox("Example.COM", "ada@example.com");
+		expect(lastUsedMailbox("example.com")).toBe("ada@example.com");
+		expect(localStorage.getItem("agentic-inbox:compose-from:example.com")).toBe("ada@example.com");
+	});
+
+	it("returns null for a blank domain and ignores blank writes", () => {
+		rememberMailbox("   ", "ada@example.com");
+		rememberMailbox("example.com", "   ");
+		expect(lastUsedMailbox("")).toBeNull();
+		expect(lastUsedMailbox("example.com")).toBeNull();
+	});
+});
+
+describe("defaultComposeMailbox", () => {
+	beforeEach(() => localStorage.clear());
+
+	it("falls back to the first mailbox in the domain in list order", () => {
+		expect(defaultComposeMailbox(boxes, "example.com")).toBe("ada@example.com");
+		expect(defaultComposeMailbox([], "example.com")).toBeUndefined();
+		expect(defaultComposeMailbox(boxes, "nowhere.test")).toBeUndefined();
+	});
+
+	it("uses the remembered mailbox when it still exists, comparing case-insensitively", () => {
+		rememberMailbox("example.com", "GRACE@example.com");
+		expect(defaultComposeMailbox(boxes, "EXAMPLE.com")).toBe("grace@example.com");
+	});
+
+	it("falls back to the first mailbox when the remembered one is stale or outside the domain", () => {
+		rememberMailbox("example.com", "deleted@example.com");
+		expect(defaultComposeMailbox(boxes, "example.com")).toBe("ada@example.com");
+		rememberMailbox("example.com", "other@elsewhere.test");
+		expect(defaultComposeMailbox(boxes, "example.com")).toBe("ada@example.com");
+	});
+});
+
+describe("mailboxForFrom", () => {
+	it("resolves an exact mailbox address before any alias", () => {
+		expect(mailboxForFrom(boxes, "GRACE@example.com")?.email).toBe("grace@example.com");
+	});
+
+	it("resolves an alias to its owning mailbox", () => {
+		expect(mailboxForFrom(boxes, "HELLO@example.com")?.email).toBe("ada@example.com");
+	});
+
+	it("returns undefined for unknown or blank input", () => {
+		expect(mailboxForFrom(boxes, "nobody@example.com")).toBeUndefined();
+		expect(mailboxForFrom(boxes, "")).toBeUndefined();
+	});
+});
+
+describe("composeFromGroups", () => {
+	it("groups each mailbox with its primary address and unique aliases", () => {
+		const groups = composeFromGroups([
+			{ email: "ada@example.com", name: "Ada", settings: { aliases: ["hello@example.com", "HELLO@example.com", "ADA@example.com"] } },
+			{ email: "grace@example.com", name: "Grace", fromName: "Grace Hopper" },
+		]);
+		expect(groups).toEqual([
+			{ mailbox: "ada@example.com", label: "Ada (ada@example.com)", options: ["ada@example.com", "hello@example.com"] },
+			{ mailbox: "grace@example.com", label: "Grace Hopper (grace@example.com)", options: ["grace@example.com"] },
+		]);
+	});
+});
+
+describe("isDomainComposePicker", () => {
+	it("is active for a new message in domain scope, including a synthetic restore draft", () => {
+		expect(isDomainComposePicker({ mode: "new" }, "example.com", undefined)).toBe(true);
+		expect(isDomainComposePicker({ mode: "new", draftEmail: { id: "" } }, "example.com", "")).toBe(true);
+	});
+
+	it("is off outside domain scope, for replies/forwards/drafts, and once a draft is saved", () => {
+		expect(isDomainComposePicker({ mode: "new" }, undefined, undefined)).toBe(false);
+		expect(isDomainComposePicker({ mode: "reply" }, "example.com", undefined)).toBe(false);
+		expect(isDomainComposePicker({ mode: "forward" }, "example.com", undefined)).toBe(false);
+		expect(isDomainComposePicker({ mode: "new", draftEmail: { id: "draft-1" } }, "example.com", undefined)).toBe(false);
+		expect(isDomainComposePicker({ mode: "new" }, "example.com", "draft-1")).toBe(false);
+	});
+});
