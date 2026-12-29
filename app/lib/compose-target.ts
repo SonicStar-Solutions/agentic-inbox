@@ -164,3 +164,19 @@ export function domainComposeError(options: {
 		? "Could not load the mailboxes for this domain. Close the composer and try again."
 		: "This domain has no mailboxes to send from.";
 }
+
+/**
+ * Body to use when the effective mailbox's settings arrive after the composer initialized. If
+ * the body is still the untouched initial body and the mailbox has a signature block, returns
+ * that body with the signature; otherwise null (the user edited the body, or there is no
+ * signature to insert). Not tied to the mailbox that was effective at init, so switching From
+ * before any detail loads still inserts the newly chosen mailbox's signature.
+ */
+export function pendingSignatureBody(
+	body: string,
+	initialBody: string,
+	bodyWithSignature: string,
+): string | null {
+	if (!bodyWithSignature || body !== initialBody) return null;
+	return bodyWithSignature;
+}

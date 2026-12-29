@@ -12,6 +12,7 @@ import {
 	isDomainComposePicker,
 	lastUsedMailbox,
 	mailboxForFrom,
+	pendingSignatureBody,
 	rememberMailbox,
 	shouldHoldDomainComposeInit,
 } from "./compose-target";
@@ -136,5 +137,16 @@ describe("domainComposeError", () => {
 	it("reports a load failure or an empty domain once the list has settled", () => {
 		expect(domainComposeError({ isDomainNewCompose: true, hasTargetMailbox: false, listLoading: false, listFailed: true })).toMatch(/could not load/i);
 		expect(domainComposeError({ isDomainNewCompose: true, hasTargetMailbox: false, listLoading: false, listFailed: false })).toMatch(/no mailboxes/i);
+	});
+});
+
+describe("pendingSignatureBody", () => {
+	it("inserts the signature when the body is still the untouched initial body", () => {
+		expect(pendingSignatureBody("", "", "<p><br></p>sig")).toBe("<p><br></p>sig");
+	});
+
+	it("returns null when the user edited the body or there is no signature", () => {
+		expect(pendingSignatureBody("my text", "", "<p><br></p>sig")).toBeNull();
+		expect(pendingSignatureBody("", "", "")).toBeNull();
 	});
 });

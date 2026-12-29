@@ -24,6 +24,7 @@ import {
 	domainComposeError,
 	isDomainComposePicker,
 	mailboxForFrom,
+	pendingSignatureBody,
 	rememberMailbox,
 	shouldHoldDomainComposeInit,
 } from "~/lib/compose-target";
@@ -201,8 +202,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	// Previous mailbox whose signature was inserted, so a From change can swap only that block.
 	const lastSignatureRef = useRef<{ mailboxId: string; sigBlock: string } | null>(null);
 	// A fresh domain compose initializes before the mailbox detail arrives; if the untouched
-	// initial body still has no signature when settings load, insert the initial one then.
-	const pendingInitialSignatureRef = useRef<{ mailboxId: string; initialBody: string } | null>(null);
+	// initial body still has no signature when the effective mailbox's settings load, insert that
+	// mailbox's signature then — even if the From selection changed while details were loading.
+	const pendingInitialSignatureRef = useRef<{ initialBody: string } | null>(null);
 	// The draft row's id once it exists on the server. A brand-new compose has none until the
 	// first save returns one; remembering it here makes every later save an in-place PUT.
 	const [savedDraftId, setSavedDraftId] = useState<string | undefined>(composeOptions.draftEmail?.id);
@@ -319,7 +321,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			// signature; a restored draft body already carries whatever was saved.
 			pendingInitialSignatureRef.current =
 				isDomainNewCompose && !composeOptions.draftEmail && effectiveMailboxId
-					? { mailboxId: effectiveMailboxId, initialBody: initialFields.body }
+					? { initialBody: initialFields.body }
 					: null;
 		}
 	}, [composeOptions, currentMailbox, sigBlock, isDomainNewCompose, effectiveMailboxId, domainListLoading]);
@@ -332,20 +334,15 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		const pending = pendingInitialSignatureRef.current;
 		if (pending) {
 			pendingInitialSignatureRef.current = null;
-			if (pending.mailboxId.toLowerCase() === currentMailbox.email.toLowerCase()) {
-				lastSignatureRef.current = { mailboxId: currentMailbox.email, sigBlock };
-				if (sigBlock) {
-					const bodyWithSignature = buildInitialComposeFields(
-						composeOptions,
-						currentMailbox.email,
-						sigBlock,
-					).body;
-					setBody((current) =>
-						current === pending.initialBody ? bodyWithSignature : current,
-					);
-				}
-				return;
-			}
+			lastSignatureRef.current = { mailboxId: currentMailbox.email, sigBlock };
+			const bodyWithSignature = sigBlock
+				? buildInitialComposeFields(composeOptions, currentMailbox.email, sigBlock).body
+				: "";
+			setBody(
+				(current) =>
+					pendingSignatureBody(current, pending.initialBody, bodyWithSignature) ?? current,
+			);
+			return;
 		}
 		const previous = lastSignatureRef.current;
 		if (!previous) {
