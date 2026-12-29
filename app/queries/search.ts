@@ -50,11 +50,11 @@ export function useSearchEmails(
 				| Email[];
 			if (data && typeof data === "object" && "emails" in data) {
 				return {
-					results: (data as SearchResponse).emails ?? [],
+					results: ((data as SearchResponse).emails ?? []).map((e) => ({ ...e, mailboxId: mailboxId! })),
 					totalCount: (data as SearchResponse).totalCount ?? 0,
 				};
 			}
-			const arr = Array.isArray(data) ? data : [];
+			const arr = (Array.isArray(data) ? data : []).map((e) => ({ ...e, mailboxId: mailboxId! }));
 			return { results: arr, totalCount: arr.length };
 		},
 		enabled: !!mailboxId && !!query,

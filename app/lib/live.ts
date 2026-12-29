@@ -33,6 +33,25 @@ export function keysForScope(scope: ChangeScope, mailboxId: string): (string | u
 	}
 }
 
+/** Query keys to refetch for a change inside a domain-scoped view (all keys are prefixes). */
+export function domainKeysForScope(scope: ChangeScope, domain: string): string[][] {
+	const emails = [
+		["domainEmails", domain],
+		["domainFolders", domain],
+		["domainSearch", domain],
+	];
+	switch (scope) {
+		case "emails":
+			return emails; // domain search results and folder counts change with the list
+		case "folders":
+			return [["domainFolders", domain]];
+		case "scheduled":
+			return []; // nothing scheduled is visible in domain scope
+		default:
+			return emails;
+	}
+}
+
 /** Reconnect delay: exponential from 1s, capped at 30s, with jitter. */
 export function backoffDelay(attempt: number, random: () => number = Math.random): number {
 	const base = Math.min(1000 * 2 ** Math.max(attempt, 0), 30_000);

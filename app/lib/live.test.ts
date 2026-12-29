@@ -3,7 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { backoffDelay, keysForScope, parseChange } from "./live";
+import { backoffDelay, domainKeysForScope, keysForScope, parseChange } from "./live";
 
 describe("live updates (#89)", () => {
 	it("parses change notifications and ignores everything else", () => {
@@ -28,5 +28,27 @@ describe("live updates (#89)", () => {
 		expect(backoffDelay(20, mid)).toBe(30_000);
 		expect(backoffDelay(2, () => 0)).toBe(3000);
 		expect(backoffDelay(2, () => 1)).toBe(5000);
+	});
+});
+
+describe("domainKeysForScope", () => {
+	const domain = "example.com";
+	const emailKeys = [
+		["domainEmails", domain],
+		["domainFolders", domain],
+		["domainSearch", domain],
+	];
+
+	it("maps emails and all to the domain email, folder and search keys", () => {
+		expect(domainKeysForScope("emails", domain)).toEqual(emailKeys);
+		expect(domainKeysForScope("all", domain)).toEqual(emailKeys);
+	});
+
+	it("maps folders to the domain folder key only", () => {
+		expect(domainKeysForScope("folders", domain)).toEqual([["domainFolders", domain]]);
+	});
+
+	it("maps scheduled to no keys", () => {
+		expect(domainKeysForScope("scheduled", domain)).toEqual([]);
 	});
 });
