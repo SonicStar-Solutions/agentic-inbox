@@ -16,6 +16,7 @@ import { EnvelopeIcon, PlusIcon, TrashIcon } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link as RouterLink } from "react-router";
+import AllInboxesRow from "~/components/AllInboxesRow";
 import AirmailBand from "~/components/airmail/AirmailBand";
 import InitialsAvatar from "~/components/airmail/InitialsAvatar";
 import { groupByDomain, mailboxDisplayName } from "~/lib/mailbox-groups";
@@ -160,6 +161,9 @@ export default function HomeRoute() {
 							<h2 id={`domain-${group.domain}`} className="px-4 pb-1 pt-5 text-xs font-semibold text-kumo-subtle">
 								{group.domain}
 							</h2>
+							{group.items.length >= 2 && (
+								<AllInboxesRow domain={group.domain} mailboxCount={group.items.length} />
+							)}
 							{group.items.map((account) => (
 								<RouterLink
 									key={account.id}

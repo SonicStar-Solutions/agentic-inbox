@@ -3,24 +3,31 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { useIsFetching, useIsMutating } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Outlet, useParams } from "react-router";
 import AirmailBand from "~/components/airmail/AirmailBand";
 import DomainSidebar from "~/components/DomainSidebar";
 import Header from "~/components/Header";
 import ShortcutsDialog from "~/components/ShortcutsDialog";
 import UndoSendBar from "~/components/UndoSendBar";
+import { useDomainLiveUpdates } from "~/hooks/useDomainLiveUpdates";
 import { useGlobalShortcuts } from "~/hooks/useGlobalShortcuts";
 import { useUIStore } from "~/hooks/useUIStore";
+import { mailboxesInDomain } from "~/lib/mailbox-groups";
 import { useDomainFolders } from "~/queries/domainInbox";
 import { useMailboxes } from "~/queries/mailboxes";
 
 export default function DomainRoute() {
 	const { domain } = useParams<{ domain: string }>();
 	// Prefetch the domain's folder counts for the sidebar and the mailbox list (labels on rows,
-	// live-updates mailbox list in Phase 7, compose picker in Phase 8).
+	// live updates, compose picker in Phase 8).
 	useDomainFolders(domain);
-	useMailboxes();
+	const { data: mailboxes = [] } = useMailboxes();
+	const mailboxIds = useMemo(
+		() => mailboxesInDomain(mailboxes, domain ?? "").map((m) => m.id),
+		[mailboxes, domain],
+	);
+	useDomainLiveUpdates(domain, mailboxIds);
 	const prevDomainRef = useRef<string | undefined>(undefined);
 	const { isSidebarOpen, closeSidebar, closePanel } = useUIStore();
 
@@ -74,7 +81,7 @@ export default function DomainRoute() {
 				</main>
 			</div>
 
-			{/* No agent panel or agent sheet in All inboxes (v1 limit, same as mobile). Live updates arrive in Phase 7. */}
+			{/* No agent panel or agent sheet in All inboxes (v1 limit, same as mobile). */}
 			<UndoSendBar />
 			<ShortcutsDialog />
 		</div>
