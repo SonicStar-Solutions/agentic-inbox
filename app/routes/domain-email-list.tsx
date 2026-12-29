@@ -18,18 +18,11 @@ import { useListShortcuts } from "~/hooks/useListShortcuts";
 import { useUIStore } from "~/hooks/useUIStore";
 import type { BulkAction } from "~/lib/bulk";
 import { groupByDay } from "~/lib/day-groups";
+import { dedupeRows, rowKey } from "~/lib/rows";
 import { useDomainEmails } from "~/queries/domainInbox";
 import { useDeleteEmail, useDomainBulkAction, useMarkThreadRead, useUpdateEmail } from "~/queries/emails";
 import { queryKeys } from "~/queries/keys";
 import type { Email } from "~/types";
-
-/**
- * Composite key for a row: mailboxes are separate Durable Objects, so an id is only
- * unique within its owning mailbox. Used for bulk selection and open-row identity.
- */
-function rowKey(email: Pick<Email, "id" | "mailboxId">): string {
-	return `${email.mailboxId ?? ""}\0${email.id}`;
-}
 
 export default function DomainEmailListRoute() {
 	const { domain, folder = Folders.INBOX } = useParams<{ domain: string; folder: string }>();
@@ -65,7 +58,9 @@ export default function DomainEmailListRoute() {
 		refetch: refetchList,
 	} = useDomainEmails(domain, folder);
 
-	const emails = useMemo(() => data?.pages.flatMap((page) => page.emails) ?? [], [data]);
+	// Dedupe across pages: a refetch while 2+ pages are loaded reuses the old page cursors,
+	// so a boundary row can land on two pages if the folder shifted underneath it.
+	const emails = useMemo(() => dedupeRows(data?.pages.flatMap((page) => page.emails) ?? []), [data]);
 	const totalCount = data?.pages[0]?.totalCount ?? 0;
 	// A load-more fetch is not a refresh; keep the header button idle for it.
 	const isRefreshing = isFetching && !isFetchingNextPage;
@@ -135,7 +130,7 @@ export default function DomainEmailListRoute() {
 					const count = rows.length;
 					const openRowSucceeded = !!selectedEmailId && rows.some(
 						(row) => row.id === selectedEmailId
-							&& (!selectedMailboxId || row.mailboxId === selectedMailboxId)
+							&& row.mailboxId === selectedMailboxId
 							&& !failedKeys.has(rowKey(row)),
 					);
 					if (openRowSucceeded && (effective === "move" || effective === "delete")) closePanel();
@@ -176,7 +171,7 @@ export default function DomainEmailListRoute() {
 	};
 
 	const currentRow = selectedEmailId
-		? emails.find((email) => email.id === selectedEmailId && (selectedMailboxId ? email.mailboxId === selectedMailboxId : true)) ?? null
+		? emails.find((email) => email.id === selectedEmailId && email.mailboxId === selectedMailboxId) ?? null
 		: null;
 
 	// List shortcuts (#89) with per-row mailbox targets: j/k walk the merged list by
