@@ -328,16 +328,17 @@ export default function EmailListRoute() {
 	};
 
 	const handleRowClick = (email: Email) => {
-		selectEmail(email.id);
-		if (mailboxId && hasUnread(email)) {
+		selectEmail(email.id, email.mailboxId);
+		const ownerMailboxId = email.mailboxId ?? mailboxId;
+		if (ownerMailboxId && hasUnread(email)) {
 			if (email.thread_id && email.thread_count && email.thread_count > 1) {
 				markThreadRead.mutate({
-					mailboxId,
+					mailboxId: ownerMailboxId,
 					threadId: email.thread_id,
 				});
 			} else {
 				updateEmail.mutate({
-					mailboxId,
+					mailboxId: ownerMailboxId,
 					id: email.id,
 					data: { read: true },
 				});
