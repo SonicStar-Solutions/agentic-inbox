@@ -18,18 +18,11 @@ import { useListShortcuts } from "~/hooks/useListShortcuts";
 import { useUIStore } from "~/hooks/useUIStore";
 import type { BulkAction } from "~/lib/bulk";
 import { groupByDay } from "~/lib/day-groups";
+import { dedupeRows, isRowSelected, rowKey } from "~/lib/rows";
 import { useDomainEmails } from "~/queries/domainInbox";
 import { useDeleteEmail, useDomainBulkAction, useMarkThreadRead, useUpdateEmail } from "~/queries/emails";
 import { queryKeys } from "~/queries/keys";
 import type { Email } from "~/types";
-
-/**
- * Composite key for a row: mailboxes are separate Durable Objects, so an id is only
- * unique within its owning mailbox. Used for bulk selection and open-row identity.
- */
-function rowKey(email: Pick<Email, "id" | "mailboxId">): string {
-	return `${email.mailboxId ?? ""}\0${email.id}`;
-}
 
 export default function DomainEmailListRoute() {
 	const { domain, folder = Folders.INBOX } = useParams<{ domain: string; folder: string }>();
@@ -60,12 +53,15 @@ export default function DomainEmailListRoute() {
 		isFetchingNextPage,
 		isError: isListError,
 		error: listError,
+		isFetchNextPageError,
 		hasNextPage,
 		fetchNextPage,
 		refetch: refetchList,
 	} = useDomainEmails(domain, folder);
 
-	const emails = useMemo(() => data?.pages.flatMap((page) => page.emails) ?? [], [data]);
+	// Dedupe across pages: a refetch while 2+ pages are loaded reuses the old page cursors,
+	// so a boundary row can land on two pages if the folder shifted underneath it.
+	const emails = useMemo(() => dedupeRows(data?.pages.flatMap((page) => page.emails) ?? []), [data]);
 	const totalCount = data?.pages[0]?.totalCount ?? 0;
 	// A load-more fetch is not a refresh; keep the header button idle for it.
 	const isRefreshing = isFetching && !isFetchingNextPage;
@@ -133,9 +129,8 @@ export default function DomainEmailListRoute() {
 				onSuccess: (outcome) => {
 					const failedKeys = new Set(outcome.failedRows.map(rowKey));
 					const count = rows.length;
-					const openRowSucceeded = !!selectedEmailId && rows.some(
-						(row) => row.id === selectedEmailId
-							&& (!selectedMailboxId || row.mailboxId === selectedMailboxId)
+					const openRowSucceeded = rows.some(
+						(row) => isRowSelected(row, selectedEmailId, selectedMailboxId)
 							&& !failedKeys.has(rowKey(row)),
 					);
 					if (openRowSucceeded && (effective === "move" || effective === "delete")) closePanel();
@@ -175,9 +170,7 @@ export default function DomainEmailListRoute() {
 		}
 	};
 
-	const currentRow = selectedEmailId
-		? emails.find((email) => email.id === selectedEmailId && (selectedMailboxId ? email.mailboxId === selectedMailboxId : true)) ?? null
-		: null;
+	const currentRow = emails.find((email) => isRowSelected(email, selectedEmailId, selectedMailboxId)) ?? null;
 
 	// List shortcuts (#89) with per-row mailbox targets: j/k walk the merged list by
 	// mailbox + id, x selects, e archives, # deletes, s stars, u marks unread.
@@ -206,7 +199,7 @@ export default function DomainEmailListRoute() {
 	// eagerly loading page 2 would silently end the single-page 30s poll (D2). The
 	// "Load more" button stays available regardless.
 	useEffect(() => {
-		if (!hasScrolled || !hasNextPage || isFetchingNextPage || isListError) return;
+		if (!hasScrolled || !hasNextPage || isFetchingNextPage || isListError || isFetchNextPageError) return;
 		const sentinel = sentinelRef.current;
 		const root = scrollRef.current;
 		if (!sentinel || !root) return;
@@ -221,7 +214,7 @@ export default function DomainEmailListRoute() {
 		);
 		observer.observe(sentinel);
 		return () => observer.disconnect();
-	}, [hasScrolled, hasNextPage, isFetchingNextPage, isListError, fetchNextPage]);
+	}, [hasScrolled, hasNextPage, isFetchingNextPage, isListError, isFetchNextPageError, fetchNextPage]);
 
 	return (
 		<MailboxSplitView
@@ -303,7 +296,7 @@ export default function DomainEmailListRoute() {
 										mailboxEmail={email.mailboxId}
 										mailboxTag={email.mailboxId?.split("@")[0]}
 										underDayHeader
-										open={selectedEmailId === email.id && selectedMailboxId === email.mailboxId}
+										open={isRowSelected(email, selectedEmailId, selectedMailboxId)}
 										checked={selected.has(rowKey(email))}
 										selectionMode={selected.size > 0}
 										onOpen={() => handleRowClick(email)}
@@ -318,14 +311,30 @@ export default function DomainEmailListRoute() {
 											if (!email.mailboxId) return;
 											if (!window.confirm("Are you sure you want to delete this email?")) return;
 											deleteEmail.mutate({ mailboxId: email.mailboxId, id: email.id });
-											if (selectedEmailId === email.id && selectedMailboxId === email.mailboxId) closePanel();
+											if (isRowSelected(email, selectedEmailId, selectedMailboxId)) closePanel();
 										}}
 									/>
 								))}
 							</section>
 						))}
 						<div className="flex flex-col items-center gap-2 py-4">
-							{hasNextPage ? (
+							{isFetchNextPageError ? (
+								<div role="alert" className="flex flex-col items-center gap-2 px-6 text-center">
+									<p className="text-sm text-kumo-destructive">
+										{listError instanceof Error && listError.message
+											? listError.message
+											: "Couldn't load more conversations."}
+									</p>
+									<Button
+										variant="secondary"
+										size="sm"
+										onClick={() => fetchNextPage()}
+										loading={isFetchingNextPage}
+									>
+										Try again
+									</Button>
+								</div>
+							) : hasNextPage ? (
 								<Button variant="secondary" size="sm" onClick={() => fetchNextPage()} loading={isFetchingNextPage}>
 									Load more
 								</Button>
