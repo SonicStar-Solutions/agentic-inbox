@@ -32,8 +32,9 @@ export default function AllInboxesRow({ domain, mailboxCount }: AllInboxesRowPro
 				<TrayIcon size={20} weight="regular" />
 			</span>
 			<div className="min-w-0 flex-1">
-				<div className="truncate text-base font-semibold leading-6">All inboxes</div>
-				<div className="truncate text-xs text-kumo-subtle">
+				{/* Static labels: let them wrap on very narrow screens rather than truncate. */}
+				<div className="text-base font-semibold leading-6">All inboxes</div>
+				<div className="text-xs text-kumo-subtle">
 					{mailboxCount} mailboxes
 				</div>
 			</div>
