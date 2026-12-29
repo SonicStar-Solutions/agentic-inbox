@@ -5,6 +5,7 @@
 
 import { useKumoToastManager } from "@cloudflare/kumo";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useParams } from "react-router";
 import {
 	buildQuotedReplyBlock,
 	escapeHtml,
@@ -173,7 +174,8 @@ function buildInitialComposeFields(
 	};
 }
 
-export function useComposeForm(mailboxId?: string, _folder?: string, domain?: string) {
+export function useComposeForm(mailboxId?: string, _folder?: string) {
+	const { domain } = useParams<{ domain?: string }>();
 	const toastManager = useKumoToastManager();
 	const { composeOptions, closePanel, closeCompose, startCompose } = useUIStore();
 	const sendEmailMutation = useSendEmail();
@@ -196,6 +198,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string, domain?: st
 	const lastInitializedOptionsRef = useRef<typeof composeOptions | null>(null);
 	// Previous mailbox whose signature was inserted, so a From change can swap only that block.
 	const lastSignatureRef = useRef<{ mailboxId: string; sigBlock: string } | null>(null);
+	// A fresh domain compose initializes before the mailbox detail arrives; if the untouched
+	// initial body still has no signature when settings load, insert the initial one then.
+	const pendingInitialSignatureRef = useRef<{ mailboxId: string; initialBody: string } | null>(null);
 	// The draft row's id once it exists on the server. A brand-new compose has none until the
 	// first save returns one; remembering it here makes every later save an in-place PUT.
 	const [savedDraftId, setSavedDraftId] = useState<string | undefined>(composeOptions.draftEmail?.id);
@@ -225,7 +230,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string, domain?: st
 			explicitDomainMailbox?.email ??
 			defaultComposeMailbox(domainMailboxes, domain ?? ""))
 		: mailboxId;
-	const { data: currentMailbox } = useMailbox(effectiveMailboxId);
+	const { data: currentMailbox, isError: mailboxLoadFailed } = useMailbox(effectiveMailboxId);
 
 	const formTitle = useMemo(() => {
 		if (isDraftEdit) return "Edit Draft";
@@ -272,9 +277,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string, domain?: st
 
 	useEffect(() => {
 		if (lastInitializedOptionsRef.current === composeOptions) return;
-		// Domain new compose needs the default mailbox's settings loaded so its signature is in
-		// the initial body (and deterministic for the swap effect below).
-		if (isDomainNewCompose && (!effectiveMailboxId || !fromAddress || !currentMailbox)) return;
+		// Domain new compose only needs its target mailbox chosen; settings/signature may still
+		// be loading (or fail), and must not keep the composer fields uninitialized.
+		if (isDomainNewCompose && !effectiveMailboxId) return;
 		lastInitializedOptionsRef.current = composeOptions;
 
 		const initialFields = buildInitialComposeFields(
@@ -290,16 +295,43 @@ export function useComposeForm(mailboxId?: string, _folder?: string, domain?: st
 		setSubject(initialFields.subject);
 		setBody(initialFields.body);
 		setSavedDraftId(composeOptions.draftEmail?.id);
-		lastSignatureRef.current = currentMailbox
-			? { mailboxId: currentMailbox.email, sigBlock }
-			: null;
-	}, [composeOptions, currentMailbox, sigBlock, isDomainNewCompose, effectiveMailboxId, fromAddress]);
+		if (currentMailbox) {
+			lastSignatureRef.current = { mailboxId: currentMailbox.email, sigBlock };
+			pendingInitialSignatureRef.current = null;
+		} else {
+			lastSignatureRef.current = null;
+			// Only a fresh new compose has an empty body that should later receive its initial
+			// signature; a restored draft body already carries whatever was saved.
+			pendingInitialSignatureRef.current =
+				isDomainNewCompose && !composeOptions.draftEmail && effectiveMailboxId
+					? { mailboxId: effectiveMailboxId, initialBody: initialFields.body }
+					: null;
+		}
+	}, [composeOptions, currentMailbox, sigBlock, isDomainNewCompose, effectiveMailboxId]);
 
 	// Switching From in domain scope swaps only the previous mailbox's exact signature block.
 	useEffect(() => {
 		if (!isDomainNewCompose || !effectiveMailboxId || !currentMailbox) return;
 		if (currentMailbox.email.toLowerCase() !== effectiveMailboxId.toLowerCase()) return;
 		if (lastInitializedOptionsRef.current !== composeOptions) return;
+		const pending = pendingInitialSignatureRef.current;
+		if (pending) {
+			pendingInitialSignatureRef.current = null;
+			if (pending.mailboxId.toLowerCase() === currentMailbox.email.toLowerCase()) {
+				lastSignatureRef.current = { mailboxId: currentMailbox.email, sigBlock };
+				if (sigBlock) {
+					const bodyWithSignature = buildInitialComposeFields(
+						composeOptions,
+						currentMailbox.email,
+						sigBlock,
+					).body;
+					setBody((current) =>
+						current === pending.initialBody ? bodyWithSignature : current,
+					);
+				}
+				return;
+			}
+		}
 		const previous = lastSignatureRef.current;
 		if (!previous) {
 			lastSignatureRef.current = { mailboxId: currentMailbox.email, sigBlock };
@@ -428,5 +460,11 @@ export function useComposeForm(mailboxId?: string, _folder?: string, domain?: st
 		} finally { setIsSending(false); }
 	};
 
-	return { fromAddress, setFromAddress, fromOptions, fromGroups, isFromPicker, effectiveMailboxId, handleSchedule, canSchedule: composeOptions.mode !== "forward", to, setTo, cc, setCc, bcc, setBcc, showCcBcc, setShowCcBcc, subject, setSubject, body, setBody, error, setError, isSavingDraft, isSending, formTitle, handleSaveDraft, handleSend, closeCompose, closePanel };
+	const visibleError =
+		error ??
+		(mailboxLoadFailed && effectiveMailboxId && !currentMailbox
+			? "Could not load the selected mailbox. Pick another From address or try again."
+			: null);
+
+	return { fromAddress, setFromAddress, fromOptions, fromGroups, isFromPicker, effectiveMailboxId, handleSchedule, canSchedule: composeOptions.mode !== "forward", to, setTo, cc, setCc, bcc, setBcc, showCcBcc, setShowCcBcc, subject, setSubject, body, setBody, error: visibleError, setError, isSavingDraft, isSending, formTitle, handleSaveDraft, handleSend, closeCompose, closePanel };
 }

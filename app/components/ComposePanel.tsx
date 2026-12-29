@@ -15,10 +15,9 @@ import ScheduleSendMenu from "./ScheduleSendMenu";
 import RichTextEditor from "./RichTextEditor";
 
 export default function ComposePanel() {
-	const { mailboxId: routeMailboxId, folder, domain } = useParams<{
+	const { mailboxId: routeMailboxId, folder } = useParams<{
 		mailboxId: string;
 		folder: string;
-		domain: string;
 	}>();
 	const selectedMailboxId = useUIStore((s) => s.selectedMailboxId);
 	// The owning mailbox of the selected conversation wins over the route's mailbox
@@ -53,7 +52,7 @@ export default function ComposePanel() {
 		effectiveMailboxId,
 		closeCompose,
 		closePanel,
-	} = useComposeForm(mailboxId, folder, domain);
+	} = useComposeForm(mailboxId, folder);
 
 	const composeOptions = useUIStore((s) => s.composeOptions);
 	// Remember what the AI rewrote so the user can undo it; any manual edit after

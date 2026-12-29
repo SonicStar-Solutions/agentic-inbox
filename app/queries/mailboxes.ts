@@ -10,12 +10,22 @@ import api from "~/services/api";
 import type { Mailbox } from "~/types";
 import { queryKeys } from "./keys";
 
-export function useMailboxes(options?: { enabled?: boolean }) {
+export function useMailboxes() {
 	return useQuery<Mailbox[]>({
 		queryKey: queryKeys.mailboxes.all,
 		queryFn: () => api.listMailboxes() as Promise<Mailbox[]>,
-		enabled: options?.enabled ?? true,
 	});
+}
+
+/** Whether the domain has at least one mailbox (always true outside domain scope). */
+export function useHasDomainMailboxes(domain: string | undefined): boolean {
+	const { data: mailboxes = [] } = useQuery<Mailbox[]>({
+		queryKey: queryKeys.mailboxes.all,
+		queryFn: () => api.listMailboxes() as Promise<Mailbox[]>,
+		enabled: !!domain,
+	});
+	if (!domain) return true;
+	return mailboxesInDomain(mailboxes, domain).length > 0;
 }
 
 /**
@@ -25,7 +35,11 @@ export function useMailboxes(options?: { enabled?: boolean }) {
  */
 export function useDomainMailboxes(domain: string | undefined, enabled = true): Mailbox[] {
 	const active = Boolean(domain) && enabled;
-	const { data: all = [] } = useMailboxes({ enabled: active });
+	const { data: all = [] } = useQuery<Mailbox[]>({
+		queryKey: queryKeys.mailboxes.all,
+		queryFn: () => api.listMailboxes() as Promise<Mailbox[]>,
+		enabled: active,
+	});
 	const summaries = useMemo(() => mailboxesInDomain(all, domain ?? ""), [all, domain]);
 	const details = useQueries({
 		queries: summaries.map((m) => ({

@@ -6,10 +6,12 @@ import { useEffect } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useUIStore } from "~/hooks/useUIStore";
 import { ChordTracker, GO_TO_CHORDS, goToPath, shouldHandleKey } from "~/lib/shortcuts";
+import { useHasDomainMailboxes } from "~/queries/mailboxes";
 
 /** Shortcuts that work anywhere in a mailbox or All inboxes: compose, search, help, close, go-to (#89). */
-export function useGlobalShortcuts({ canCompose = true }: { canCompose?: boolean } = {}) {
+export function useGlobalShortcuts() {
 	const { mailboxId, domain } = useParams<{ mailboxId: string; domain: string }>();
+	const canCompose = useHasDomainMailboxes(domain);
 	const navigate = useNavigate();
 	const startCompose = useUIStore((s) => s.startCompose);
 	const closePanel = useUIStore((s) => s.closePanel);
