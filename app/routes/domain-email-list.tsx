@@ -18,7 +18,7 @@ import { useListShortcuts } from "~/hooks/useListShortcuts";
 import { useUIStore } from "~/hooks/useUIStore";
 import type { BulkAction } from "~/lib/bulk";
 import { groupByDay } from "~/lib/day-groups";
-import { dedupeRows, rowKey } from "~/lib/rows";
+import { dedupeRows, isRowSelected, rowKey } from "~/lib/rows";
 import { useDomainEmails } from "~/queries/domainInbox";
 import { useDeleteEmail, useDomainBulkAction, useMarkThreadRead, useUpdateEmail } from "~/queries/emails";
 import { queryKeys } from "~/queries/keys";
@@ -128,9 +128,8 @@ export default function DomainEmailListRoute() {
 				onSuccess: (outcome) => {
 					const failedKeys = new Set(outcome.failedRows.map(rowKey));
 					const count = rows.length;
-					const openRowSucceeded = !!selectedEmailId && rows.some(
-						(row) => row.id === selectedEmailId
-							&& row.mailboxId === selectedMailboxId
+					const openRowSucceeded = rows.some(
+						(row) => isRowSelected(row, selectedEmailId, selectedMailboxId)
 							&& !failedKeys.has(rowKey(row)),
 					);
 					if (openRowSucceeded && (effective === "move" || effective === "delete")) closePanel();
@@ -170,9 +169,7 @@ export default function DomainEmailListRoute() {
 		}
 	};
 
-	const currentRow = selectedEmailId
-		? emails.find((email) => email.id === selectedEmailId && email.mailboxId === selectedMailboxId) ?? null
-		: null;
+	const currentRow = emails.find((email) => isRowSelected(email, selectedEmailId, selectedMailboxId)) ?? null;
 
 	// List shortcuts (#89) with per-row mailbox targets: j/k walk the merged list by
 	// mailbox + id, x selects, e archives, # deletes, s stars, u marks unread.
@@ -298,7 +295,7 @@ export default function DomainEmailListRoute() {
 										mailboxEmail={email.mailboxId}
 										mailboxTag={email.mailboxId?.split("@")[0]}
 										underDayHeader
-										open={selectedEmailId === email.id && selectedMailboxId === email.mailboxId}
+										open={isRowSelected(email, selectedEmailId, selectedMailboxId)}
 										checked={selected.has(rowKey(email))}
 										selectionMode={selected.size > 0}
 										onOpen={() => handleRowClick(email)}
@@ -313,7 +310,7 @@ export default function DomainEmailListRoute() {
 											if (!email.mailboxId) return;
 											if (!window.confirm("Are you sure you want to delete this email?")) return;
 											deleteEmail.mutate({ mailboxId: email.mailboxId, id: email.id });
-											if (selectedEmailId === email.id && selectedMailboxId === email.mailboxId) closePanel();
+											if (isRowSelected(email, selectedEmailId, selectedMailboxId)) closePanel();
 										}}
 									/>
 								))}

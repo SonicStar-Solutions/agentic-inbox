@@ -9,7 +9,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import SearchResultRow from "~/components/SearchResultRow";
 import { useUIStore } from "~/hooks/useUIStore";
-import { dedupeRows, rowKey } from "~/lib/rows";
+import { dedupeRows, isRowSelected, rowKey } from "~/lib/rows";
 import { useDomainSearch } from "~/queries/domainInbox";
 import { useUpdateEmail } from "~/queries/emails";
 import type { Email } from "~/types";
@@ -164,7 +164,7 @@ export default function DomainSearchRoute() {
 										key={rowKey(email)}
 										email={email}
 										query={urlQuery}
-										isSelected={selectedEmailId === email.id && selectedMailboxId === email.mailboxId}
+										isSelected={isRowSelected(email, selectedEmailId, selectedMailboxId)}
 										isPanelOpen={isPanelOpen}
 										mailboxTag={email.mailboxId?.split("@")[0]}
 										onClick={handleRowClick}

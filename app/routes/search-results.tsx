@@ -10,7 +10,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import SearchResultRow from "~/components/SearchResultRow";
 import { useUIStore } from "~/hooks/useUIStore";
-import { rowKey } from "~/lib/rows";
+import { isRowSelected, rowKey } from "~/lib/rows";
 import { useUpdateEmail } from "~/queries/emails";
 import { SEARCH_PAGE_SIZE, useSearchEmails } from "~/queries/search";
 import type { Email } from "~/types";
@@ -88,7 +88,7 @@ export default function SearchResultsRoute() {
 								key={rowKey(email)}
 								email={email}
 								query={urlQuery}
-								isSelected={selectedEmailId === email.id && selectedMailboxId === email.mailboxId}
+								isSelected={isRowSelected(email, selectedEmailId, selectedMailboxId)}
 								isPanelOpen={isPanelOpen}
 								onClick={handleRowClick}
 							/>

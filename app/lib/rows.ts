@@ -17,6 +17,22 @@ export function rowKey(email: RowIdentity): string {
 }
 
 /**
+ * Whether a row is the one open in the reading pane. Matches by id and, when the
+ * selection carries a mailbox, by that mailbox as well (composite identity). A
+ * selection with no mailbox still matches by id alone, so rows with an absent
+ * mailboxId keep the pane open and bulk move/delete can still close it.
+ */
+export function isRowSelected(
+	email: RowIdentity,
+	selectedEmailId: string | null | undefined,
+	selectedMailboxId: string | null | undefined,
+): boolean {
+	if (!selectedEmailId || email.id !== selectedEmailId) return false;
+	if (!selectedMailboxId) return true;
+	return email.mailboxId === selectedMailboxId;
+}
+
+/**
  * Flatten rows (typically `pages.flatMap((page) => page.emails)`) and drop any later
  * row whose composite key was already emitted, preserving order.
  *
