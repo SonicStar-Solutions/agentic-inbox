@@ -1,0 +1,7 @@
+[pr_reviewer]
+extra_instructions = """
+Context: Cloudflare Worker backend (TypeScript, Durable Objects/SQLite, R2, React Router, Wrangler).
+Focus on: request validation, auth/authorization, SQL correctness and pattern limits, Durable Object consistency and migrations, rate limiting, secret handling, and backward compatibility with older mobile clients.
+Ignore generated files and lockfiles unless behavior changes.
+"""
+num_max_findings = 5
