@@ -1,0 +1,38 @@
+[config]
+# Optional cross-repo context: the host allowlist in .github/workflows/pr-agent.yml
+# approves this sibling repository file for review prompts.
+repo_context_files = [
+    "AGENTS.md",
+    { repo_id = "cvbutani/agentic-inbox-mobile", file_path = "sharedUI/src/commonMain/kotlin/com/sonicstarsolutions/agentic/inbox/data/network/AgenticInboxApi.kt" },
+]
+
+[pr_reviewer]
+extra_instructions = """
+Context: Cloudflare Worker backend (TypeScript, Durable Objects/SQLite, R2, React Router, Wrangler).
+Focus on: request validation, auth/authorization, SQL correctness and pattern limits, Durable Object consistency and migrations, rate limiting, secret handling, and backward compatibility with older mobile clients.
+Verify the PR against the linked issue and its acceptance criteria when one is available; flag a missing issue link for non-trivial changes.
+Ignore generated files and lockfiles unless behavior changes.
+"""
+num_max_findings = 6
+min_finding_confidence = 6
+require_failure_modes = true
+require_priority_files = true
+require_risk_assessment = true
+enable_large_pr_chunking = true
+max_number_of_calls = 4
+
+[pr_code_suggestions]
+committable_code_suggestions = true
+
+[ignore]
+glob = [
+    "**/package-lock.json",
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/.wrangler/**",
+    "**/.react-router/**",
+    "**/.vite/**",
+    "**/worker-configuration.d.ts",
+    "**/*.tsbuildinfo",
+]
