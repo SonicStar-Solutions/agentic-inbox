@@ -175,6 +175,17 @@ export function getSignatureBlock(settings?: {
 }
 
 /**
+ * Swap a compose signature when the From mailbox changes, touching only the exact previous
+ * signature markup. A body that was edited or no longer contains that block is left alone, and
+ * nothing is injected into a body that never had a signature (`previous` empty).
+ */
+export function swapSignatureBlock(body: string, previous: string, next: string): string {
+	if (!previous || previous === next || !body.includes(previous)) return body;
+	// Function replacer so `$` sequences in a signature are inserted literally.
+	return body.replace(previous, () => next);
+}
+
+/**
  * Build a quoted reply block HTML string from original email data.
  */
 export function buildQuotedReplyBlock(
