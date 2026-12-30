@@ -6,12 +6,13 @@ import { Button, Loader, Tooltip } from "@cloudflare/kumo";
 import { ArrowLeftIcon, MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
+import { hasUnread } from "~/components/EmailRow";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import SearchResultRow from "~/components/SearchResultRow";
 import { useUIStore } from "~/hooks/useUIStore";
 import { dedupeRows, isRowSelected, rowKey } from "~/lib/rows";
 import { useDomainSearch } from "~/queries/domainInbox";
-import { useUpdateEmail } from "~/queries/emails";
+import { useMarkThreadRead, useUpdateEmail } from "~/queries/emails";
 import type { Email } from "~/types";
 
 export default function DomainSearchRoute() {
@@ -20,6 +21,7 @@ export default function DomainSearchRoute() {
 	const navigate = useNavigate();
 	const { selectedEmailId, selectedMailboxId, isComposing, selectEmail, closePanel } = useUIStore();
 	const updateEmail = useUpdateEmail();
+	const markThreadRead = useMarkThreadRead();
 	const urlQuery = searchParams.get("q") || "";
 
 	const [hasScrolled, setHasScrolled] = useState(false);
@@ -62,8 +64,12 @@ export default function DomainSearchRoute() {
 	const handleRowClick = (email: Email) => {
 		selectEmail(email.id, email.mailboxId);
 		const owner = email.mailboxId;
-		if (!email.read && owner) {
-			updateEmail.mutate({ mailboxId: owner, id: email.id, data: { read: true } });
+		if (owner && hasUnread(email)) {
+			if (email.thread_id && email.thread_count && email.thread_count > 1) {
+				markThreadRead.mutate({ mailboxId: owner, threadId: email.thread_id });
+			} else {
+				updateEmail.mutate({ mailboxId: owner, id: email.id, data: { read: true } });
+			}
 		}
 	};
 

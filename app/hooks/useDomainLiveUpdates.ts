@@ -4,7 +4,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { createScopeBuffer, domainKeysForScope, openMailboxEvents } from "~/lib/live";
+import { createScopeBuffer, domainKeysForScope, keysForScope, openMailboxEvents } from "~/lib/live";
 
 /** Most mailboxes a domain listens to live; the rest are covered by polling and manual refresh. */
 export const LIVE_SOCKET_CAP = 8;
@@ -24,12 +24,20 @@ export function useDomainLiveUpdates(domain: string | undefined, mailboxIds: str
 	useEffect(() => {
 		if (!domain || !listenedKey || typeof WebSocket === "undefined") return;
 
+		const listened = listenedKey.split("\n");
 		const buffer = createScopeBuffer((scope) => {
 			for (const queryKey of domainKeysForScope(scope, domain)) {
 				queryClient.invalidateQueries({ queryKey });
 			}
+			// The reading pane opened from All Inboxes fetches through the per-mailbox email and
+			// thread caches, so refresh those for the listened mailboxes too.
+			for (const mailboxId of listened) {
+				for (const queryKey of keysForScope(scope, mailboxId)) {
+					queryClient.invalidateQueries({ queryKey });
+				}
+			}
 		});
-		const stops = listenedKey.split("\n").map((mailboxId) =>
+		const stops = listened.map((mailboxId) =>
 			openMailboxEvents(mailboxId, {
 				// Anything that changed while disconnected: the full "emails" set, coalesced with
 				// any notifications arriving in the same window.

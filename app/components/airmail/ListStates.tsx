@@ -80,8 +80,8 @@ export function EmailListSkeleton() {
 }
 
 /**
- * Empty-folder state. The Compose button only renders when a handler is passed:
- * the mailbox list has one, while domain scope omits it until compose can pick a mailbox.
+ * Empty-folder state. The Compose button only renders when a handler is passed;
+ * callers omit it where composing is unavailable.
  */
 export function FolderEmptyState({
 	folder,

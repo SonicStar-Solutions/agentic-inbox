@@ -15,6 +15,7 @@ import InitialsAvatar from "~/components/airmail/InitialsAvatar";
 import LabelChip from "~/components/LabelChip";
 import { displayName } from "~/lib/avatar";
 import { formatClock } from "~/lib/day-groups";
+import { rowKey } from "~/lib/rows";
 import { getSnippetText } from "~/lib/utils";
 import { formatListDate } from "shared/dates";
 import type { Email } from "~/types";
@@ -92,7 +93,7 @@ export default function EmailRow({
 
 	return (
 		<div
-			data-email-id={email.id}
+			data-email-id={rowKey(email)}
 			role="button"
 			tabIndex={0}
 			onClick={onOpen}

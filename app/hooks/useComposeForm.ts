@@ -11,10 +11,11 @@ import {
 	escapeHtml,
 	formatComposeDate,
 	getSignatureBlock,
+	hasSignatureBlock,
 	htmlToPlainText,
+	replaceSignatureBlock,
 	splitEmailList,
 	stripHtml,
-	swapSignatureBlock,
 	toEmailListValue,
 } from "~/lib/utils";
 import { pendingSends } from "~/lib/pending-send";
@@ -27,7 +28,6 @@ import {
 	mailboxForFrom,
 	pendingSignatureBody,
 	rememberMailbox,
-	shouldHoldDomainComposeInit,
 } from "~/lib/compose-target";
 import { useScheduleEmail } from "~/queries/scheduled";
 import { useDeleteEmail, useForwardEmail, useReplyToEmail, useSaveDraft, useSendEmail } from "~/queries/emails";
@@ -200,6 +200,12 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	const [isSavingDraft, setIsSavingDraft] = useState(false);
 	const [isSending, setIsSending] = useState(false);
 	const lastInitializedOptionsRef = useRef<typeof composeOptions | null>(null);
+	// Mailbox whose detail was loaded when the fields were initialized; null means they were built
+	// without it (no signature / no self-address) and must be repaired once the detail arrives.
+	const lastInitMailboxRef = useRef<string | null>(null);
+	// The body string the app last wrote (initial fields or a signature swap); while the body still
+	// equals this, the user has not edited it.
+	const lastAutoBodyRef = useRef<string | null>(null);
 	// Previous mailbox whose signature was inserted, so a From change can swap only that block.
 	const lastSignatureRef = useRef<{ mailboxId: string; sigBlock: string } | null>(null);
 	// A fresh domain compose initializes before the mailbox detail arrives; if the untouched
@@ -223,7 +229,6 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		listLoading: domainListLoading,
 		listFailed: domainListFailed,
 	} = useDomainMailboxesState(domain, isDomainNewCompose);
-	const isFromPicker = isDomainComposePicker(composeOptions, domain, savedDraftId);
 	const resolvedDomainMailbox = isDomainNewCompose
 		? mailboxForFrom(domainMailboxes, fromAddress)
 		: undefined;
@@ -242,6 +247,10 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			defaultComposeMailbox(domainMailboxes, domain ?? ""))
 		: mailboxId;
 	const { data: currentMailbox, isError: mailboxLoadFailed } = useMailbox(effectiveMailboxId);
+	// Keep the picker open when the chosen mailbox's detail failed, so the user can pick another.
+	const isFromPicker =
+		isDomainComposePicker(composeOptions, domain, savedDraftId) ||
+		(isDomainNewCompose && mailboxLoadFailed);
 
 	const formTitle = useMemo(() => {
 		if (isDraftEdit) return "Edit Draft";
@@ -285,20 +294,17 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	const sigBlock = useMemo(() => getSignatureBlock(currentMailbox?.settings), [currentMailbox]);
 
 	useEffect(() => {
-		if (lastInitializedOptionsRef.current === composeOptions) return;
-		// Domain new compose only needs its target mailbox chosen; settings/signature may still
-		// be loading (or fail), and must not keep the composer fields uninitialized. Only wait
-		// while the mailbox list itself is still loading; a failed or empty list initializes
-		// and is reported through visibleError.
-		if (
-			shouldHoldDomainComposeInit({
-				isDomainNewCompose,
-				hasTargetMailbox: Boolean(effectiveMailboxId),
-				listLoading: domainListLoading,
-			})
-		)
-			return;
+		const initialized = lastInitializedOptionsRef.current === composeOptions;
+		// A reply/forward (or mailbox-scope compose) built before the mailbox detail arrived has no
+		// signature and, for reply-all, no self-address to exclude; rebuild once the detail lands.
+		const needsMailboxRepair =
+			initialized &&
+			!isDomainNewCompose &&
+			!lastInitMailboxRef.current &&
+			Boolean(currentMailbox);
+		if (initialized && !needsMailboxRepair) return;
 		lastInitializedOptionsRef.current = composeOptions;
+		lastInitMailboxRef.current = currentMailbox?.email ?? null;
 
 		const initialFields = buildInitialComposeFields(
 			composeOptions,
@@ -312,6 +318,7 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		setShowCcBcc(initialFields.showCcBcc);
 		setSubject(initialFields.subject);
 		setBody(initialFields.body);
+		lastAutoBodyRef.current = initialFields.body;
 		setSavedDraftId(composeOptions.draftEmail?.id);
 		if (currentMailbox) {
 			lastSignatureRef.current = { mailboxId: currentMailbox.email, sigBlock };
@@ -321,13 +328,13 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			// Only a fresh new compose has an empty body that should later receive its initial
 			// signature; a restored draft body already carries whatever was saved.
 			pendingInitialSignatureRef.current =
-				isDomainNewCompose && !composeOptions.draftEmail && effectiveMailboxId
+				isDomainNewCompose && !composeOptions.draftEmail
 					? { initialBody: initialFields.body }
 					: null;
 		}
-	}, [composeOptions, currentMailbox, sigBlock, isDomainNewCompose, effectiveMailboxId, domainListLoading]);
+	}, [composeOptions, currentMailbox, sigBlock, isDomainNewCompose]);
 
-	// Switching From in domain scope swaps only the previous mailbox's exact signature block.
+	// Switching From in domain scope swaps the previous mailbox's marked signature block.
 	useEffect(() => {
 		if (!isDomainNewCompose || !effectiveMailboxId || !currentMailbox) return;
 		if (currentMailbox.email.toLowerCase() !== effectiveMailboxId.toLowerCase()) return;
@@ -339,10 +346,11 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 			const bodyWithSignature = sigBlock
 				? buildInitialComposeFields(composeOptions, currentMailbox.email, sigBlock).body
 				: "";
-			setBody(
-				(current) =>
-					pendingSignatureBody(current, pending.initialBody, bodyWithSignature) ?? current,
-			);
+			setBody((current) => {
+				const next = pendingSignatureBody(current, pending.initialBody, bodyWithSignature) ?? current;
+				if (next !== current) lastAutoBodyRef.current = next;
+				return next;
+			});
 			return;
 		}
 		const previous = lastSignatureRef.current;
@@ -352,7 +360,20 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 		}
 		if (previous.mailboxId.toLowerCase() === currentMailbox.email.toLowerCase()) return;
 		lastSignatureRef.current = { mailboxId: currentMailbox.email, sigBlock };
-		setBody((current) => swapSignatureBlock(current, previous.sigBlock, sigBlock));
+		setBody((current) => {
+			let next: string;
+			if (hasSignatureBlock(current)) {
+				next = replaceSignatureBlock(current, sigBlock);
+			} else if (current === lastAutoBodyRef.current && sigBlock) {
+				// The untouched body had no signature (previous mailbox had none, or it was removed);
+				// add the newly selected mailbox's signature.
+				next = `${current || "<p><br></p>"}${sigBlock}`;
+			} else {
+				next = current;
+			}
+			lastAutoBodyRef.current = next;
+			return next;
+		});
 	}, [isDomainNewCompose, effectiveMailboxId, currentMailbox, sigBlock, composeOptions]);
 
 	const handleSaveDraft = async () => {
@@ -477,7 +498,9 @@ export function useComposeForm(mailboxId?: string, _folder?: string) {
 	const visibleError =
 		error ??
 		(mailboxLoadFailed && effectiveMailboxId && !currentMailbox
-			? "Could not load the selected mailbox. Pick another From address or try again."
+			? fromOptions.length > 1
+				? "Could not load the selected mailbox. Pick another From address or try again."
+				: "Could not load the selected mailbox. Try again, or close the composer."
 			: domainComposeError({
 					isDomainNewCompose,
 					hasTargetMailbox: Boolean(effectiveMailboxId),

@@ -22,6 +22,7 @@ import { dedupeRows, isRowSelected, rowKey } from "~/lib/rows";
 import { useDomainEmails } from "~/queries/domainInbox";
 import { useDeleteEmail, useDomainBulkAction, useMarkThreadRead, useUpdateEmail } from "~/queries/emails";
 import { queryKeys } from "~/queries/keys";
+import { useHasDomainMailboxes } from "~/queries/mailboxes";
 import type { Email } from "~/types";
 
 export default function DomainEmailListRoute() {
@@ -32,7 +33,9 @@ export default function DomainEmailListRoute() {
 		isComposing,
 		selectEmail,
 		closePanel,
+		startCompose,
 	} = useUIStore();
+	const hasMailboxes = useHasDomainMailboxes(domain);
 
 	const queryClient = useQueryClient();
 	const updateEmail = useUpdateEmail();
@@ -79,9 +82,9 @@ export default function DomainEmailListRoute() {
 	}, [emails]);
 
 	// On domain or folder change, drop the selection, re-arm the scroll gate and close the pane.
+	const listKey = `${domain ?? ""}/${folder}`;
 	const prevListRef = useRef<string | undefined>(undefined);
 	useEffect(() => {
-		const listKey = `${domain ?? ""}/${folder}`;
 		const listChanged = prevListRef.current !== listKey;
 		prevListRef.current = listKey;
 		if (listChanged) {
@@ -89,7 +92,7 @@ export default function DomainEmailListRoute() {
 			setSelected(new Map());
 			setHasScrolled(false);
 		}
-	}, [domain, folder, closePanel]);
+	}, [listKey, closePanel]);
 
 	const toggleSelected = (email: Email) =>
 		setSelected((prev) => {
@@ -181,7 +184,7 @@ export default function DomainEmailListRoute() {
 		selected: [...selected.values()],
 		isComposing,
 		canArchive: folder !== Folders.ARCHIVE,
-		rowElementId: (email) => email.id,
+		rowElementId: rowKey,
 		onOpen: handleRowClick,
 		onToggleSelected: toggleSelected,
 		onArchive: (rows) => runBulk("move", Folders.ARCHIVE, rows),
@@ -271,10 +274,13 @@ export default function DomainEmailListRoute() {
 
 			{/* Email rows */}
 			<div
+				key={listKey}
 				ref={scrollRef}
 				className="flex-1 overflow-y-auto"
-				onScroll={() => {
-					if (!hasScrolled) setHasScrolled(true);
+				onScroll={(event) => {
+					// Ignore scroll events caused by content clamping to the top (e.g. while the next
+					// folder loads); only a real downward scroll arms the auto-load gate.
+					if (!hasScrolled && event.currentTarget.scrollTop > 0) setHasScrolled(true);
 				}}
 			>
 				{isFetching && emails.length === 0 ? (
@@ -345,7 +351,10 @@ export default function DomainEmailListRoute() {
 						</div>
 					</div>
 				) : (
-					<FolderEmptyState folder={folder} />
+					<FolderEmptyState
+						folder={folder}
+						onCompose={hasMailboxes ? () => startCompose() : undefined}
+					/>
 				)}
 			</div>
 		</MailboxSplitView>

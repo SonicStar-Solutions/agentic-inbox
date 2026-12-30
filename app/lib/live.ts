@@ -42,16 +42,17 @@ export function keysForScope(scope: ChangeScope, mailboxId: string): (string | u
 
 /** Query keys to refetch for a change inside a domain-scoped view (all keys are prefixes). */
 export function domainKeysForScope(scope: ChangeScope, domain: string): string[][] {
+	const key = domain.toLowerCase();
 	const emails = [
-		["domainEmails", domain],
-		["domainFolders", domain],
-		["domainSearch", domain],
+		["domainEmails", key],
+		["domainFolders", key],
+		["domainSearch", key],
 	];
 	switch (scope) {
 		case "emails":
 			return emails; // domain search results and folder counts change with the list
 		case "folders":
-			return [["domainFolders", domain]];
+			return [["domainFolders", key]];
 		case "scheduled":
 			return []; // nothing scheduled is visible in domain scope
 		default:

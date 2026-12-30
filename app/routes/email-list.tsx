@@ -19,6 +19,7 @@ import { useLabels } from "~/queries/labels";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import { buildBulkRequest, type BulkAction } from "~/lib/bulk";
 import { useListShortcuts } from "~/hooks/useListShortcuts";
+import { rowKey } from "~/lib/rows";
 import {
 	useBulkAction,
 	useDeleteEmail,
@@ -189,7 +190,7 @@ export default function EmailListRoute() {
 		selected: [...selected.values()],
 		isComposing,
 		canArchive: folder !== Folders.ARCHIVE,
-		rowElementId: (email) => email.id,
+		rowElementId: rowKey,
 		onOpen: handleRowClick,
 		onToggleSelected: toggleSelected,
 		onArchive: (rows) => runBulk("move", Folders.ARCHIVE, rows),

@@ -18,7 +18,7 @@ export interface ListShortcutsOptions<T> {
 	isComposing: boolean;
 	/** False in folders where archiving makes no sense. */
 	canArchive: boolean;
-	/** Email id used as the row's `data-email-id`, for scroll-into-view. */
+	/** Row identity used as the row's `data-email-id`, for scroll-into-view. */
 	rowElementId: (item: T) => string;
 	onOpen: (item: T) => void;
 	onToggleSelected: (item: T) => void;
@@ -35,9 +35,12 @@ export interface ListShortcutsOptions<T> {
  */
 export function useListShortcuts<T>(options: ListShortcutsOptions<T>) {
 	// Latest options for the keydown listener; the listener is attached once on mount, not
-	// torn down and re-attached on every render of the list.
+	// torn down and re-attached on every render of the list. Updated after commit (not during
+	// render) so an interrupted transition render cannot leave uncommitted options in the ref.
 	const latest = useRef(options);
-	latest.current = options;
+	useEffect(() => {
+		latest.current = options;
+	});
 
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
@@ -68,7 +71,11 @@ export function useListShortcuts<T>(options: ListShortcutsOptions<T>) {
 					if (row) {
 						e.preventDefault();
 						onOpen(row);
-						document.querySelector(`[data-email-id="${rowElementId(row)}"]`)?.scrollIntoView({ block: "nearest" });
+						const rowKeyToFind = rowElementId(row);
+						const rowElement = Array.from(document.querySelectorAll("[data-email-id]")).find(
+							(el) => el.getAttribute("data-email-id") === rowKeyToFind,
+						);
+						rowElement?.scrollIntoView({ block: "nearest" });
 					}
 					break;
 				}
