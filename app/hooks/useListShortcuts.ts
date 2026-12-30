@@ -3,7 +3,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { moveSelection, shouldHandleKey } from "~/lib/shortcuts";
 
 export interface ListShortcutsOptions<T> {
@@ -33,23 +33,29 @@ export interface ListShortcutsOptions<T> {
  * s stars, u marks unread. Shared by the mailbox list and the merged All inboxes list;
  * callers supply the row identity (so domain rows key by mailbox + id) and the actions.
  */
-export function useListShortcuts<T>({
-	items,
-	keyOf,
-	currentKey,
-	selected,
-	isComposing,
-	canArchive,
-	rowElementId,
-	onOpen,
-	onToggleSelected,
-	onArchive,
-	onDelete,
-	onStar,
-	onMarkUnread,
-}: ListShortcutsOptions<T>) {
+export function useListShortcuts<T>(options: ListShortcutsOptions<T>) {
+	// Latest options for the keydown listener; the listener is attached once on mount, not
+	// torn down and re-attached on every render of the list.
+	const latest = useRef(options);
+	latest.current = options;
+
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
+			const {
+				items,
+				keyOf,
+				currentKey,
+				selected,
+				isComposing,
+				canArchive,
+				rowElementId,
+				onOpen,
+				onToggleSelected,
+				onArchive,
+				onDelete,
+				onStar,
+				onMarkUnread,
+			} = latest.current;
 			if (!shouldHandleKey(e) || isComposing) return;
 			const current = currentKey ? items.find((item) => keyOf(item) === currentKey) ?? null : null;
 			const target = (): T[] => (selected.length > 0 ? selected : current ? [current] : []);
@@ -100,5 +106,5 @@ export function useListShortcuts<T>({
 		};
 		document.addEventListener("keydown", onKey);
 		return () => document.removeEventListener("keydown", onKey);
-	});
+	}, []);
 }

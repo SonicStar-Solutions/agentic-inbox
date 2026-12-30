@@ -17,10 +17,10 @@ export function rowKey(email: RowIdentity): string {
 }
 
 /**
- * Whether a row is the one open in the reading pane. Matches by id and, when the
- * selection carries a mailbox, by that mailbox as well (composite identity). A
- * selection with no mailbox still matches by id alone, so rows with an absent
- * mailboxId keep the pane open and bulk move/delete can still close it.
+ * Whether a row is the one open in the reading pane. Requires the id and the composite
+ * identity (owning mailbox) to agree. A selection that carries no mailbox only matches a
+ * row that also has none, so it can never match another mailbox's row with the same id
+ * in the merged domain list.
  */
 export function isRowSelected(
 	email: RowIdentity,
@@ -28,8 +28,7 @@ export function isRowSelected(
 	selectedMailboxId: string | null | undefined,
 ): boolean {
 	if (!selectedEmailId || email.id !== selectedEmailId) return false;
-	if (!selectedMailboxId) return true;
-	return email.mailboxId === selectedMailboxId;
+	return (email.mailboxId || null) === (selectedMailboxId || null);
 }
 
 /**

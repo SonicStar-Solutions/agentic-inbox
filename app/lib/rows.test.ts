@@ -32,8 +32,12 @@ describe("isRowSelected", () => {
 		expect(isRowSelected(row, "e2", "alice@example.com")).toBe(false);
 	});
 
-	it("falls back to id-only matching for a legacy selection with no mailbox", () => {
-		expect(isRowSelected(row, "e1", null)).toBe(true);
+	it("does not match a mailbox-carrying row against a selection with no mailbox", () => {
+		expect(isRowSelected(row, "e1", null)).toBe(false);
+		expect(isRowSelected(row, "e1", undefined)).toBe(false);
+	});
+
+	it("matches rows and selections that both carry no mailbox", () => {
 		expect(isRowSelected({ id: "e1" }, "e1", null)).toBe(true);
 		expect(isRowSelected({ id: "e1" }, "e1", undefined)).toBe(true);
 	});
