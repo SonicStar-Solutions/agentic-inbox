@@ -13,14 +13,19 @@ export interface ComposeOptions {
 	originalEmail?: Email | null;
 	/** When editing a draft, this holds the draft email to pre-fill the composer */
 	draftEmail?: Email | null;
+	/** Owning mailbox of the compose; wins over the kept selection (undo/failed-send restore, draft edit) */
+	mailboxId?: string;
 }
 
 interface UIState {
 	// Side panel state
 	selectedEmailId: string | null;
+	/** Owning mailbox of the selected conversation (== its address) */
+	selectedMailboxId: string | null;
 	isComposing: boolean;
 	_previousEmailId: string | null;
-	selectEmail: (id: string | null) => void;
+	_previousMailboxId: string | null;
+	selectEmail: (id: string | null, mailboxId?: string) => void;
 	startCompose: (options?: ComposeOptions) => void;
 	closePanel: () => void;
 	closeCompose: () => void;
@@ -49,15 +54,18 @@ interface UIState {
 
 export const useUIStore = create<UIState>((set, get) => ({
 	selectedEmailId: null,
+	selectedMailboxId: null,
 	isComposing: false,
 	_previousEmailId: null,
+	_previousMailboxId: null,
 	composeOptions: { mode: "new", originalEmail: null },
 	isSidebarOpen: false,
 	isAgentPanelOpen: true,
 	isShortcutsOpen: false,
 	isAgentSheetOpen: false,
 
-	selectEmail: (id) => set({ selectedEmailId: id, isComposing: false }),
+	selectEmail: (id, mailboxId) =>
+		set({ selectedEmailId: id, selectedMailboxId: mailboxId ?? null, isComposing: false }),
 
 	startCompose: (options) =>
 		set((state) => {
@@ -65,21 +73,27 @@ export const useUIStore = create<UIState>((set, get) => ({
 			const isReplyOrForward = mode === "reply" || mode === "reply-all" || mode === "forward";
 			return {
 				isComposing: true,
+				// Snapshot the pair together so closeCompose can restore the selection with its mailbox
 				_previousEmailId: state.selectedEmailId,
-				// Keep selectedEmailId when replying/forwarding so the thread stays visible
+				_previousMailboxId: state.selectedMailboxId,
+				// Keep the selection when replying/forwarding so the thread stays visible; an
+				// explicit compose mailbox (undo/failed-send restore) wins over the kept one
 				selectedEmailId: isReplyOrForward ? state.selectedEmailId : null,
+				selectedMailboxId: options?.mailboxId ?? (isReplyOrForward ? state.selectedMailboxId : null),
 				composeOptions: options || { mode: "new", originalEmail: null },
 				isSidebarOpen: false,
 			};
 		}),
 
-	closePanel: () => set({ selectedEmailId: null, isComposing: false, _previousEmailId: null, composeOptions: { mode: "new" as const, originalEmail: null } }),
+	closePanel: () => set({ selectedEmailId: null, selectedMailboxId: null, isComposing: false, _previousEmailId: null, _previousMailboxId: null, composeOptions: { mode: "new" as const, originalEmail: null } }),
 
 	closeCompose: () =>
 		set((state) => ({
 			isComposing: false,
 			selectedEmailId: state._previousEmailId,
+			selectedMailboxId: state._previousMailboxId,
 			_previousEmailId: null,
+			_previousMailboxId: null,
 			composeOptions: { mode: "new" as const, originalEmail: null },
 		})),
 

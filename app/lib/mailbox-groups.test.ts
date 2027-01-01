@@ -3,7 +3,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { domainOf, groupByDomain, mailboxDisplayName } from "./mailbox-groups";
+import { domainOf, groupByDomain, inboxUnread, mailboxDisplayName, mailboxesInDomain } from "./mailbox-groups";
 
 describe("groupByDomain", () => {
 	const boxes = [
@@ -33,6 +33,40 @@ describe("domainOf", () => {
 	it("reads the part after the last @", () => {
 		expect(domainOf("A@Example.com")).toBe("example.com");
 		expect(domainOf("nope")).toBe("");
+	});
+});
+
+describe("mailboxesInDomain", () => {
+	const boxes = [
+		{ email: "hello@A.example", id: "hello" },
+		{ email: "billing@a.example", id: "billing" },
+		{ email: "hi@b.example", id: "hi" },
+		{ email: "nope", id: "nope" },
+	];
+
+	it("filters by domain case-insensitively, keeping item order", () => {
+		expect(mailboxesInDomain(boxes, "a.example").map((m) => m.id)).toEqual(["hello", "billing"]);
+		expect(mailboxesInDomain(boxes, "A.EXAMPLE").map((m) => m.id)).toEqual(["hello", "billing"]);
+	});
+
+	it("excludes addresses without a domain and never matches an empty domain", () => {
+		expect(mailboxesInDomain(boxes, "b.example").map((m) => m.id)).toEqual(["hi"]);
+		expect(mailboxesInDomain(boxes, "")).toEqual([]);
+	});
+});
+
+describe("inboxUnread", () => {
+	it("returns the inbox unread count, ignoring other folders", () => {
+		expect(inboxUnread([
+			{ id: "sent", name: "Sent", unreadCount: 4 },
+			{ id: "inbox", name: "Inbox", unreadCount: 7 },
+			{ id: "archive", name: "Archive", unreadCount: 2 },
+		])).toBe(7);
+	});
+
+	it("falls back to 0 when there is no inbox folder", () => {
+		expect(inboxUnread([{ id: "archive", name: "Archive", unreadCount: 3 }])).toBe(0);
+		expect(inboxUnread([])).toBe(0);
 	});
 });
 

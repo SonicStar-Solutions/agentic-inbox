@@ -341,14 +341,16 @@ function AgentChatConnected({
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const inputRef = useRef<HTMLTextAreaElement>(null);
 	const [inputValue, setInputValue] = useState("");
-	const { startCompose, selectedEmailId } = useUIStore();
+	const { startCompose, selectedEmailId, selectedMailboxId } = useUIStore();
 
 	const agent = useAgent({ agent: "EmailAgent", name: mailboxId });
 	const { messages, sendMessage: sendChatMessage, status, setMessages, stop } =
 		useAgentChat({ agent });
-	// Tell the agent which email is open so "this email" means something (#89).
+	// Tell the agent which email is open so "this email" means something (#89). Only when the
+	// selection belongs to this mailbox: a selection from another scope must not be sent here.
+	const contextEmailId = selectedMailboxId === mailboxId ? selectedEmailId : null;
 	const sendMessage = (message: { text: string }) =>
-		sendChatMessage(message, selectedEmailId ? { body: { context: { selectedEmailId } } } : undefined);
+		sendChatMessage(message, contextEmailId ? { body: { context: { selectedEmailId: contextEmailId } } } : undefined);
 	const isStreaming = status === "streaming" || status === "submitted";
 
 	useEffect(() => {

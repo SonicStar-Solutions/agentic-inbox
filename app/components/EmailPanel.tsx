@@ -33,7 +33,9 @@ function EmailPanelSkeleton() {
 }
 
 export default function EmailPanel({ emailId }: { emailId: string }) {
-	const { mailboxId, folder } = useParams<{ mailboxId: string; folder: string }>();
+	const { mailboxId: routeMailboxId, folder } = useParams<{ mailboxId: string; folder: string }>();
+	const { closePanel, startCompose, selectedMailboxId } = useUIStore();
+	const mailboxId = selectedMailboxId ?? routeMailboxId;
 	const { data: email } = useEmail(mailboxId, emailId) as { data?: Email };
 	const { data: threadRepliesRaw } = useThreadReplies(mailboxId, email?.thread_id) as {
 		data?: Email[];
@@ -47,7 +49,6 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 	const { data: currentMailbox } = useMailbox(mailboxId) as {
 		data?: Mailbox;
 	};
-	const { closePanel, startCompose } = useUIStore();
 	const toastManager = useKumoToastManager();
 	const [isSending, setIsSending] = useState(false);
 	const [unsubscribed, setUnsubscribed] = useState(false);
@@ -98,8 +99,9 @@ export default function EmailPanel({ emailId }: { emailId: string }) {
 
 	const handleEditDraft = (draftMsg?: Email) => {
 		const target = draftMsg || email;
-		if (target.in_reply_to) { startCompose({ mode: "reply", originalEmail: allMessages.find((msg) => msg.id === target.in_reply_to), draftEmail: target }); }
-		else { startCompose({ mode: "new", originalEmail: undefined, draftEmail: target }); }
+		// Draft edit clears the selection (non-reply mode), so carry the owning mailbox explicitly.
+		if (target.in_reply_to) { startCompose({ mode: "reply", mailboxId, originalEmail: allMessages.find((msg) => msg.id === target.in_reply_to), draftEmail: target }); }
+		else { startCompose({ mode: "new", mailboxId, originalEmail: undefined, draftEmail: target }); }
 	};
 
 	const handleDeleteDraft = async (draftMsg?: Email) => {

@@ -3,7 +3,8 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { buildBulkRequest } from "./bulk";
+import type { Email } from "~/types";
+import { buildBulkRequest, groupRowsByMailbox } from "./bulk";
 
 describe("buildBulkRequest (#88)", () => {
 	const rows = [
@@ -21,5 +22,36 @@ describe("buildBulkRequest (#88)", () => {
 		expect(buildBulkRequest("move", rows.slice(0, 1), "inbox", "archive")).toEqual({
 			action: "move", ids: ["a"], thread_ids: [], folderId: "archive",
 		});
+	});
+});
+
+describe("groupRowsByMailbox", () => {
+	const row = (id: string, mailboxId?: string): Email => ({
+		id,
+		subject: id,
+		sender: "sender@example.com",
+		recipient: "recipient@example.com",
+		date: "2026-01-01T00:00:00.000Z",
+		read: false,
+		starred: false,
+		mailboxId,
+	});
+	const rows = [
+		row("a", "one@example.com"),
+		row("b", "two@example.com"),
+		row("c", "one@example.com"),
+		row("d"),
+		row("e", "two@example.com"),
+	];
+	const groups = groupRowsByMailbox(rows);
+
+	it("groups mixed-mailbox rows, preserving first-seen mailbox order and row order", () => {
+		expect([...groups.keys()]).toEqual(["one@example.com", "two@example.com", ""]);
+		expect(groups.get("one@example.com")?.map((r) => r.id)).toEqual(["a", "c"]);
+		expect(groups.get("two@example.com")?.map((r) => r.id)).toEqual(["b", "e"]);
+	});
+
+	it("falls back to the empty key for rows without a mailboxId", () => {
+		expect(groups.get("")?.map((r) => r.id)).toEqual(["d"]);
 	});
 });

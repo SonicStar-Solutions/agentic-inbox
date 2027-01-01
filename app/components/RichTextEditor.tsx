@@ -24,9 +24,33 @@ import LinkExtension from "@tiptap/extension-link";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
 import Underline from "@tiptap/extension-underline";
+import { mergeAttributes, Node } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { useCallback, useEffect } from "react";
+
+/** Keeps the marked compose signature wrapper (data-compose-signature) across editor round-trips. */
+export const ComposeSignature = Node.create({
+	name: "composeSignature",
+	group: "block",
+	content: "block+",
+	defining: true,
+	parseHTML() {
+		return [{ tag: "div[data-compose-signature]" }];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ["div", mergeAttributes(HTMLAttributes, { "data-compose-signature": "1" }), 0];
+	},
+	addAttributes() {
+		return {
+			style: {
+				default: null,
+				parseHTML: (element) => element.getAttribute("style"),
+				renderHTML: (attributes) => (attributes.style ? { style: attributes.style } : {}),
+			},
+		};
+	},
+});
 
 interface RichTextEditorProps {
 	value: string;
@@ -40,6 +64,7 @@ export default function RichTextEditor({
 	const editor = useEditor({
 		extensions: [
 			StarterKit,
+			ComposeSignature,
 			Underline,
 			TextAlign.configure({ types: ["heading", "paragraph"] }),
 			LinkExtension.configure({ openOnClick: false }),

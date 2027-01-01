@@ -24,6 +24,19 @@ export const queryKeys = {
 		results: (mailboxId: string, query: string, page: number) =>
 			["search", mailboxId, query, page] as const,
 	},
+	domainEmails: {
+		all: (domain: string) => ["domainEmails", domain.toLowerCase()] as const,
+		list: (domain: string, params: Record<string, string>) =>
+			["domainEmails", domain.toLowerCase(), params] as const,
+	},
+	domainFolders: {
+		list: (domain: string) => ["domainFolders", domain.toLowerCase()] as const,
+	},
+	domainSearch: {
+		all: (domain: string) => ["domainSearch", domain.toLowerCase()] as const,
+		list: (domain: string, query: string) =>
+			["domainSearch", domain.toLowerCase(), query] as const,
+	},
 	imapImport: {
 		status: (mailboxId: string) => ["imapImport", mailboxId] as const,
 	},

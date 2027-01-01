@@ -4,7 +4,7 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import type { FolderTarget, ImapImportStatus, ImportSecurity, ProbeResult } from "shared/import";
-import type { Config, Email, Folder, Mailbox } from "~/types";
+import type { Config, DomainEmailPage, Email, Folder, Mailbox } from "~/types";
 import type { RewriteTone } from "~/lib/ai-rewrite";
 
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -203,6 +203,14 @@ const api = {
 	// Search
 	searchEmails: (mailboxId: string, params: Record<string, string>) =>
 		get<EmailListResponse | Email[]>(`/api/v1/mailboxes/${mailboxId}/search`, { params }),
+
+	// Domain inbox ("All inboxes"): one merged list across every mailbox on a domain.
+	listDomainEmails: (domain: string, params: Record<string, string>, opts?: { signal?: AbortSignal }) =>
+		get<DomainEmailPage>(`/api/v1/domains/${encodeURIComponent(domain)}/emails`, { params, signal: opts?.signal }),
+	searchDomainEmails: (domain: string, params: Record<string, string>, opts?: { signal?: AbortSignal }) =>
+		get<DomainEmailPage>(`/api/v1/domains/${encodeURIComponent(domain)}/search`, { params, signal: opts?.signal }),
+	listDomainFolders: (domain: string) =>
+		get<Folder[]>(`/api/v1/domains/${encodeURIComponent(domain)}/folders`),
 
 	// Import from another provider (IMAP)
 	probeImap: (mailboxId: string, conn: ImapConnection) =>

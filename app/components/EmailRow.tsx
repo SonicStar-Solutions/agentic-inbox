@@ -2,7 +2,7 @@
 // Licensed under the Apache 2.0 license found in the LICENSE file or at:
 //     https://opensource.org/licenses/Apache-2.0
 
-import { Button, Tooltip } from "@cloudflare/kumo";
+import { Badge, Button, Tooltip } from "@cloudflare/kumo";
 import {
 	ArrowBendUpLeftIcon,
 	CheckIcon,
@@ -15,6 +15,7 @@ import InitialsAvatar from "~/components/airmail/InitialsAvatar";
 import LabelChip from "~/components/LabelChip";
 import { displayName } from "~/lib/avatar";
 import { formatClock } from "~/lib/day-groups";
+import { rowKey } from "~/lib/rows";
 import { getSnippetText } from "~/lib/utils";
 import { formatListDate } from "shared/dates";
 import type { Email } from "~/types";
@@ -25,6 +26,8 @@ export interface EmailRowProps {
 	email: Email;
 	/** The mailbox's own address, so a conversation's avatar shows the other person. */
 	mailboxEmail?: string;
+	/** Local part of the owning mailbox, shown as a subtle chip beside the sender in merged lists. */
+	mailboxTag?: string;
 	/** True when the row sits under a day header, which already carries the day. */
 	underDayHeader?: boolean;
 	/** The conversation open in the reading pane. */
@@ -67,6 +70,7 @@ function formatParticipants(names: string[]): string {
 export default function EmailRow({
 	email,
 	mailboxEmail,
+	mailboxTag,
 	underDayHeader = false,
 	open,
 	checked,
@@ -89,7 +93,7 @@ export default function EmailRow({
 
 	return (
 		<div
-			data-email-id={email.id}
+			data-email-id={rowKey(email)}
 			role="button"
 			tabIndex={0}
 			onClick={onOpen}
@@ -132,6 +136,9 @@ export default function EmailRow({
 				{/* Sender, thread count, time */}
 				<div className="flex items-center gap-2">
 					<span className={`min-w-0 truncate text-base leading-6 ${weight}`}>{formatParticipants(names)}</span>
+					{mailboxTag && (
+						<Badge variant="outline" className="shrink-0 text-xs">{mailboxTag}</Badge>
+					)}
 					{(email.thread_count ?? 1) > 1 && (
 						<span className={`shrink-0 text-xs ${muted}`} title={`${email.thread_count} messages`}>
 							{email.thread_count}

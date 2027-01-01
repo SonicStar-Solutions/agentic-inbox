@@ -13,7 +13,7 @@ import { useUIStore } from "~/hooks/useUIStore";
 export default function Header() {
 	const [searchQuery, setSearchQuery] = useState("");
 	const [isSearchExpanded, setIsSearchExpanded] = useState(false);
-	const { mailboxId } = useParams<{ mailboxId: string }>();
+	const { mailboxId, domain } = useParams<{ mailboxId: string; domain: string }>();
 	const navigate = useNavigate();
 	const location = useLocation();
 	const [searchParams] = useSearchParams();
@@ -30,8 +30,12 @@ export default function Header() {
 	}, [urlQuery, location.pathname]);
 
 	const performSearch = () => {
-		if (mailboxId && searchQuery.trim()) {
-			const q = searchQuery.trim();
+		const q = searchQuery.trim();
+		if (!q) return;
+		if (domain) {
+			navigate(`/domain/${domain}/search?q=${encodeURIComponent(q)}`);
+			setIsSearchExpanded(false);
+		} else if (mailboxId) {
 			navigate(`/mailbox/${mailboxId}/search?q=${encodeURIComponent(q)}`);
 			setIsSearchExpanded(false);
 		}
@@ -39,7 +43,10 @@ export default function Header() {
 
 	const clearSearch = () => {
 		setSearchQuery("");
-		if (location.pathname.includes("/search") && mailboxId) {
+		if (!location.pathname.includes("/search")) return;
+		if (domain) {
+			navigate(`/domain/${domain}/emails/inbox`);
+		} else if (mailboxId) {
 			navigate(`/mailbox/${mailboxId}/emails/inbox`);
 		}
 	};
@@ -123,24 +130,29 @@ export default function Header() {
 			)}
 
 			<div className="flex items-center gap-1 ml-auto shrink-0">
-				<Button
-					variant="ghost"
-					shape="square"
-					icon={<RobotIcon size={20} />}
-					onClick={toggleAgentSheet}
-					aria-label="Open agent"
-					className="lg:hidden"
-				/>
-				<Tooltip content={isAgentPanelOpen ? "Hide agent panel" : "Show agent panel"} side="bottom" asChild>
-					<Button
-						variant={isAgentPanelOpen ? "secondary" : "ghost"}
-						shape="square"
-						icon={<RobotIcon size={20} />}
-						onClick={toggleAgentPanel}
-						aria-label="Toggle agent panel"
-						className="hidden lg:inline-flex"
-					/>
-				</Tooltip>
+				{/* Agent is per-mailbox: hidden in All inboxes */}
+				{!domain && (
+					<>
+						<Button
+							variant="ghost"
+							shape="square"
+							icon={<RobotIcon size={20} />}
+							onClick={toggleAgentSheet}
+							aria-label="Open agent"
+							className="lg:hidden"
+						/>
+						<Tooltip content={isAgentPanelOpen ? "Hide agent panel" : "Show agent panel"} side="bottom" asChild>
+							<Button
+								variant={isAgentPanelOpen ? "secondary" : "ghost"}
+								shape="square"
+								icon={<RobotIcon size={20} />}
+								onClick={toggleAgentPanel}
+								aria-label="Toggle agent panel"
+								className="hidden lg:inline-flex"
+							/>
+						</Tooltip>
+					</>
+				)}
 				<Tooltip content="Keyboard shortcuts (?)" side="bottom" asChild>
 					<Button
 						variant="ghost"
@@ -160,21 +172,24 @@ export default function Header() {
 						aria-label={themeLabel}
 					/>
 				</Tooltip>
-				<Tooltip content="Settings" side="bottom" asChild>
-					<Button
-						variant={isSettingsActive ? "secondary" : "ghost"}
-						shape="square"
-						icon={<GearSixIcon size={20} />}
-						onClick={() =>
-							navigate(
-								isSettingsActive
-									? `/mailbox/${mailboxId}/emails/inbox`
-									: `/mailbox/${mailboxId}/settings`,
-							)
-						}
-						aria-label="Settings"
-					/>
-				</Tooltip>
+				{/* Settings are per-mailbox: hidden in All inboxes */}
+				{!domain && (
+					<Tooltip content="Settings" side="bottom" asChild>
+						<Button
+							variant={isSettingsActive ? "secondary" : "ghost"}
+							shape="square"
+							icon={<GearSixIcon size={20} />}
+							onClick={() =>
+								navigate(
+									isSettingsActive
+										? `/mailbox/${mailboxId}/emails/inbox`
+										: `/mailbox/${mailboxId}/settings`,
+								)
+							}
+							aria-label="Settings"
+						/>
+					</Tooltip>
+				)}
 			</div>
 		</header>
 	);

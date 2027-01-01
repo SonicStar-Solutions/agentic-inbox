@@ -169,9 +169,39 @@ export function getSignatureBlock(settings?: {
 			: escapeHtml(sig.text || "");
 		// Plain-text signatures keep their line breaks (#89)
 		const wrap = sig.html ? "" : " white-space: pre-wrap;";
-		return `<div style="border-top: 1px solid #ccc; margin-top: 16px; padding-top: 12px;${wrap}">${content}</div>`;
+		return `<div data-compose-signature="1" style="border-top: 1px solid #ccc; margin-top: 16px; padding-top: 12px;${wrap}">${content}</div>`;
 	}
 	return "";
+}
+
+/** Range of the marked signature wrapper (`data-compose-signature`) inside [body], if any. */
+function signatureBlockRange(body: string): { start: number; end: number } | null {
+	const open = /<div\b[^>]*\bdata-compose-signature\b[^>]*>/i.exec(body);
+	if (!open) return null;
+	const tagRe = /<\/?div\b[^>]*>/gi;
+	tagRe.lastIndex = open.index;
+	let depth = 0;
+	for (let match = tagRe.exec(body); match; match = tagRe.exec(body)) {
+		depth += match[0].startsWith("</") ? -1 : 1;
+		if (depth === 0) return { start: open.index, end: match.index + match[0].length };
+	}
+	return null;
+}
+
+/** Whether [body] still holds the marked compose signature block. */
+export function hasSignatureBlock(body: string): boolean {
+	return signatureBlockRange(body) !== null;
+}
+
+/**
+ * Replace the marked compose signature block in [body] with [next] (empty removes it), leaving the
+ * rest of the body untouched even after the rich-text editor re-serialized the markup. A body
+ * without the marker is returned unchanged.
+ */
+export function replaceSignatureBlock(body: string, next: string): string {
+	const range = signatureBlockRange(body);
+	if (!range) return body;
+	return body.slice(0, range.start) + next + body.slice(range.end);
 }
 
 /**

@@ -4,29 +4,22 @@
 //     https://opensource.org/licenses/Apache-2.0
 
 import { Button, Pagination, Tooltip, useKumoToastManager } from "@cloudflare/kumo";
-import {
-	ArchiveIcon,
-	ArrowsClockwiseIcon,
-	EnvelopeSimpleIcon,
-	FileIcon,
-	PaperPlaneTiltIcon,
-	PencilSimpleIcon,
-	TrashIcon,
-	TrayIcon,
-} from "@phosphor-icons/react";
+import { ArrowsClockwiseIcon } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router";
 import { Folders } from "shared/folders";
 import BulkToolbar from "~/components/BulkToolbar";
 import DayHeader from "~/components/airmail/DayHeader";
+import { EmailListSkeleton, FolderEmptyState, ListErrorState } from "~/components/airmail/ListStates";
 import EmailRow, { hasUnread } from "~/components/EmailRow";
 import { groupByDay } from "~/lib/day-groups";
 import { useMailbox } from "~/queries/mailboxes";
 import { useLabels } from "~/queries/labels";
 import MailboxSplitView from "~/components/MailboxSplitView";
 import { buildBulkRequest, type BulkAction } from "~/lib/bulk";
-import { moveSelection, shouldHandleKey } from "~/lib/shortcuts";
+import { useListShortcuts } from "~/hooks/useListShortcuts";
+import { rowKey } from "~/lib/rows";
 import {
 	useBulkAction,
 	useDeleteEmail,
@@ -40,108 +33,6 @@ import { useUIStore } from "~/hooks/useUIStore";
 import type { Email } from "~/types";
 
 const PAGE_SIZE = 25;
-
-const FOLDER_EMPTY_STATES: Record<
-	string,
-	{
-		icon: React.ReactNode;
-		title: string;
-		description: string;
-		showCompose?: boolean;
-	}
-> = {
-	[Folders.INBOX]: {
-		icon: <TrayIcon size={48} weight="thin" className="text-kumo-subtle" />,
-		title: "Your inbox is empty",
-		description:
-			"New emails will appear here when they arrive. Send an email to get the conversation started.",
-		showCompose: true,
-	},
-	[Folders.SENT]: {
-		icon: (
-			<PaperPlaneTiltIcon size={48} weight="thin" className="text-kumo-subtle" />
-		),
-		title: "No sent emails",
-		description: "Emails you send will show up here.",
-		showCompose: true,
-	},
-	[Folders.DRAFT]: {
-		icon: <FileIcon size={48} weight="thin" className="text-kumo-subtle" />,
-		title: "No drafts",
-		description: "Emails you're still working on will be saved here.",
-		showCompose: true,
-	},
-	[Folders.ARCHIVE]: {
-		icon: <ArchiveIcon size={48} weight="thin" className="text-kumo-subtle" />,
-		title: "Archive is empty",
-		description:
-			"Move emails here to keep your inbox clean without deleting them.",
-	},
-	[Folders.TRASH]: {
-		icon: <TrashIcon size={48} weight="thin" className="text-kumo-subtle" />,
-		title: "Trash is empty",
-		description:
-			"Deleted emails will appear here. You can restore them or permanently delete them.",
-	},
-};
-
-function EmailListSkeleton() {
-	return (
-		<div className="animate-pulse" aria-hidden="true">
-			{Array.from({ length: 8 }).map((_, i) => (
-				<div key={i} className="relative flex gap-4 px-4 py-3 after:absolute after:bottom-0 after:left-[72px] after:right-0 after:h-px after:bg-kumo-line">
-					<div className="h-10 w-10 shrink-0 rounded-full bg-kumo-fill" />
-					<div className="flex-1 space-y-2 pt-0.5">
-						<div className="flex items-center gap-2">
-							<div className="h-3.5 w-28 rounded bg-kumo-fill" />
-							<div className="ml-auto h-3 w-10 rounded bg-kumo-fill" />
-						</div>
-						<div className="h-3 w-3/4 rounded bg-kumo-fill" />
-						<div className="h-2.5 w-2/3 rounded bg-kumo-fill" />
-					</div>
-				</div>
-			))}
-		</div>
-	);
-}
-
-function FolderEmptyState({
-	folder,
-	onCompose,
-}: {
-	folder?: string;
-	onCompose: () => void;
-}) {
-	const config = (folder && FOLDER_EMPTY_STATES[folder]) || {
-		icon: (
-			<EnvelopeSimpleIcon size={48} weight="thin" className="text-kumo-subtle" />
-		),
-		title: "No emails",
-		description: "This folder is empty.",
-	};
-
-	return (
-		<div className="flex flex-col items-center justify-center py-24 px-6 text-center">
-			<div className="mb-4">{config.icon}</div>
-			<h3 className="text-base font-semibold text-kumo-default mb-1.5">
-				{config.title}
-			</h3>
-			<p className="text-sm text-kumo-subtle max-w-xs mb-5">
-				{config.description}
-			</p>
-			{"showCompose" in config && config.showCompose && (
-				<Button
-					variant="primary"
-					size="sm"
-					icon={<PencilSimpleIcon size={16} />}
-					onClick={onCompose}
-				>
-					Compose
-				</Button>
-			)}
-		</div>
-	);
-}
 
 export default function EmailListRoute() {
 	const { mailboxId, folder, labelId } = useParams<{
@@ -261,63 +152,6 @@ export default function EmailListRoute() {
 		}
 	}, [mailboxId, folder, closePanel]);
 
-	// List shortcuts (#89): j/k move through conversations, x selects, e archives,
-	// # deletes, s stars, u marks unread. They act on the selected rows, or on the
-	// open conversation when nothing is ticked.
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if (!shouldHandleKey(e) || isComposing) return;
-			const current = emails.find((m) => m.id === selectedEmailId) ?? null;
-			const target = (): Email[] => (selected.size > 0 ? [...selected.values()] : current ? [current] : []);
-
-			switch (e.key) {
-				case "j":
-				case "k": {
-					const next = moveSelection(emails.map((m) => m.id), selectedEmailId, e.key === "j" ? 1 : -1);
-					const row = emails.find((m) => m.id === next);
-					if (row) {
-						e.preventDefault();
-						handleRowClick(row);
-						document.querySelector(`[data-email-id="${row.id}"]`)?.scrollIntoView({ block: "nearest" });
-					}
-					break;
-				}
-				case "x":
-					if (current) {
-						e.preventDefault();
-						toggleSelected(current);
-					}
-					break;
-				case "e":
-					if (folder !== Folders.ARCHIVE && target().length > 0) {
-						e.preventDefault();
-						runBulk("move", Folders.ARCHIVE, target());
-					}
-					break;
-				case "#":
-					if (target().length > 0) {
-						e.preventDefault();
-						runBulk("delete", undefined, target());
-					}
-					break;
-				case "s":
-					if (current && mailboxId) {
-						e.preventDefault();
-						updateEmail.mutate({ mailboxId, id: current.id, data: { starred: !current.starred } });
-					}
-					break;
-				case "u":
-					if (current && mailboxId) {
-						e.preventDefault();
-						updateEmail.mutate({ mailboxId, id: current.id, data: { read: false } });
-					}
-					break;
-			}
-		};
-		document.addEventListener("keydown", onKey);
-		return () => document.removeEventListener("keydown", onKey);
-	});
-
 	const handleRefresh = () => {
 		if (mailboxId) {
 			queryClient.invalidateQueries({ queryKey: ["emails", mailboxId] });
@@ -328,22 +162,46 @@ export default function EmailListRoute() {
 	};
 
 	const handleRowClick = (email: Email) => {
-		selectEmail(email.id);
-		if (mailboxId && hasUnread(email)) {
+		selectEmail(email.id, email.mailboxId);
+		const ownerMailboxId = email.mailboxId ?? mailboxId;
+		if (ownerMailboxId && hasUnread(email)) {
 			if (email.thread_id && email.thread_count && email.thread_count > 1) {
 				markThreadRead.mutate({
-					mailboxId,
+					mailboxId: ownerMailboxId,
 					threadId: email.thread_id,
 				});
 			} else {
 				updateEmail.mutate({
-					mailboxId,
+					mailboxId: ownerMailboxId,
 					id: email.id,
 					data: { read: true },
 				});
 			}
 		}
 	};
+
+	// List shortcuts (#89): j/k move through conversations, x selects, e archives,
+	// # deletes, s stars, u marks unread. They act on the selected rows, or on the
+	// open conversation when nothing is ticked.
+	useListShortcuts<Email>({
+		items: emails,
+		keyOf: (email) => email.id,
+		currentKey: selectedEmailId,
+		selected: [...selected.values()],
+		isComposing,
+		canArchive: folder !== Folders.ARCHIVE,
+		rowElementId: rowKey,
+		onOpen: handleRowClick,
+		onToggleSelected: toggleSelected,
+		onArchive: (rows) => runBulk("move", Folders.ARCHIVE, rows),
+		onDelete: (rows) => runBulk("delete", undefined, rows),
+		onStar: (email) => {
+			if (mailboxId) updateEmail.mutate({ mailboxId, id: email.id, data: { starred: !email.starred } });
+		},
+		onMarkUnread: (email) => {
+			if (mailboxId) updateEmail.mutate({ mailboxId, id: email.id, data: { read: false } });
+		},
+	});
 
 	return (
 		<MailboxSplitView
@@ -405,11 +263,10 @@ export default function EmailListRoute() {
 				{isRefreshing && emails.length === 0 ? (
 					<EmailListSkeleton />
 				) : isListError && emails.length === 0 ? (
-					<div role="alert" className="flex flex-col items-center justify-center py-24 px-6 text-center">
-						<h3 className="text-base font-semibold text-kumo-default mb-1.5">Couldn't load emails</h3>
-						<p className="text-sm text-kumo-subtle max-w-xs mb-4">{listError instanceof Error && listError.message ? listError.message : "Something went wrong while loading this folder."}</p>
-						<Button variant="secondary" size="sm" onClick={() => refetchList()}>Try again</Button>
-					</div>
+					<ListErrorState
+						message={listError instanceof Error && listError.message ? listError.message : undefined}
+						onRetry={() => refetchList()}
+					/>
 				) : emails.length > 0 ? (
 						<div>
 							{dayGroups.map((group) => (
